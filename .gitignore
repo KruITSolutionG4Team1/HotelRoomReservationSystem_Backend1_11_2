@@ -38,4 +38,3 @@ build/
 .env
 .env.*
 !.env.example
-.application.properties

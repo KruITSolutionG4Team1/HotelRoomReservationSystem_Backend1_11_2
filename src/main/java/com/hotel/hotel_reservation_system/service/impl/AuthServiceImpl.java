@@ -1,5 +1,8 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
-public interface AuthServiceImpl {
-    
+import com.hotel.hotel_reservation_system.service.AuthService;
+import org.springframework.stereotype.Service;
+
+@Service
+public class AuthServiceImpl implements AuthService {
 }

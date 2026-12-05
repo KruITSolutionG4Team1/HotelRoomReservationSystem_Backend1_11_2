@@ -1,5 +1,8 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
-public interface ReviewServiceImpl {
-    
+import com.hotel.hotel_reservation_system.service.ReviewService;
+import org.springframework.stereotype.Service;
+
+@Service
+public class ReviewServiceImpl implements ReviewService {
 }

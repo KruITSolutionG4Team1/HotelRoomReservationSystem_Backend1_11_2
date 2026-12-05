@@ -1,5 +1,7 @@
 package com.hotel.hotel_reservation_system.repository;
 
-public interface RefundRepository {
-    
+import com.hotel.hotel_reservation_system.model.Refund;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+public interface RefundRepository extends JpaRepository<Refund, Long> {
 }
