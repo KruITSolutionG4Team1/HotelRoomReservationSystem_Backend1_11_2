@@ -1,5 +1,8 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
-public interface RefundServiceImpl {
-    
+import com.hotel.hotel_reservation_system.service.RefundService;
+import org.springframework.stereotype.Service;
+
+@Service
+public class RefundServiceImpl implements RefundService {
 }

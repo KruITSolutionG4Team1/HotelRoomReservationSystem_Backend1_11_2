@@ -1,5 +1,8 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
-public interface AuditServiceImpl {
-    
+import com.hotel.hotel_reservation_system.service.AuditService;
+import org.springframework.stereotype.Service;
+
+@Service
+public class AuditServiceImpl implements AuditService {
 }
