@@ -1,7 +1,37 @@
 package com.hotel.hotel_reservation_system.repository;
 
+import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.model.Room;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
-public interface RoomRepository extends JpaRepository<Room, Long> {
+import java.util.List;
+
+public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificationExecutor<Room> {
+
+    boolean existsByRoomNumberIgnoreCase(String roomNumber);
+
+    boolean existsByRoomNumberIgnoreCaseAndIdNot(String roomNumber, Long id);
+
+    @Query("""
+            select rt.id as roomTypeId,
+                   rt.name as roomTypeName,
+                   rt.active as roomTypeActive,
+                   count(r.id) as totalRooms,
+                   sum(case when r.active = true then 1L else 0L end) as activeRooms,
+                   sum(case when r.active = false then 1L else 0L end) as inactiveRooms,
+                   sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.READY then 1L else 0L end) as readyRooms,
+                   sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.OCCUPIED then 1L else 0L end) as occupiedRooms,
+                   sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.DIRTY then 1L else 0L end) as dirtyRooms,
+                   sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.CLEANING then 1L else 0L end) as cleaningRooms,
+                   sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.MAINTENANCE then 1L else 0L end) as maintenanceRooms
+            from RoomType rt
+            left join Room r on r.roomType = rt and (:status is null or r.status = :status)
+            where (:roomTypeId is null or rt.id = :roomTypeId)
+            group by rt.id, rt.name, rt.active
+            order by rt.name asc
+            """)
+    List<RoomInventoryProjection> findInventory(@Param("roomTypeId") Long roomTypeId, @Param("status") RoomStatus status);
 }

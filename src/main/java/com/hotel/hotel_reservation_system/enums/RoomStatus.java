@@ -5,5 +5,5 @@ public enum RoomStatus {
     OCCUPIED,
     DIRTY,
     CLEANING,
-    OUT_OF_SERVICE
+    MAINTENANCE
 }
