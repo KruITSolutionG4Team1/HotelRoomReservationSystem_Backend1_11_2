@@ -1,5 +1,21 @@
 package com.hotel.hotel_reservation_system.mapper;
 
-public interface UserMapper {
-    
+import com.hotel.hotel_reservation_system.dto.response.user.UserResponse;
+import com.hotel.hotel_reservation_system.model.User;
+import org.springframework.stereotype.Component;
+
+@Component
+public class UserMapper {
+    public UserResponse toResponse(User user) {
+        return UserResponse.builder()
+                .id(user.getId())
+                .fullName(user.getFullName())
+                .email(user.getEmail())
+                .phone(user.getPhone())
+                .role(user.getRole())
+                .staffDuty(user.getStaffDuty())
+                .emailVerified(user.isEmailVerified())
+                .active(user.isActive())
+                .build();
+    }
 }
