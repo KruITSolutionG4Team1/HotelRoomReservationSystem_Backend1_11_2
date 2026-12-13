@@ -12,7 +12,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -28,12 +29,14 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
     private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final long cleanupUnverifiedAfterHours;
+    private final TransactionTemplate transactionTemplate;
 
     public AuthCleanupServiceImpl(
             UserRepository userRepository,
             EmailVerificationTokenRepository emailVerificationTokenRepository,
             PasswordResetTokenRepository passwordResetTokenRepository,
             RefreshTokenRepository refreshTokenRepository,
+            PlatformTransactionManager transactionManager,
             @Value("${app.auth.cleanup-unverified-after-hours:24}") long cleanupUnverifiedAfterHours
     ) {
         this.userRepository = userRepository;
@@ -41,29 +44,41 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
         this.passwordResetTokenRepository = passwordResetTokenRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.cleanupUnverifiedAfterHours = cleanupUnverifiedAfterHours;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     @Override
-    @Transactional
     @Scheduled(fixedDelayString = "${app.auth.cleanup-fixed-delay-ms:3600000}")
     public void purgeStaleUnverifiedUsers() {
         LocalDateTime now = nowUtc();
         LocalDateTime cutoff = now.minusHours(cleanupUnverifiedAfterHours);
 
-        emailVerificationTokenRepository.deleteExpiredOrUsed(now);
-        passwordResetTokenRepository.deleteExpiredOrUsed(now);
+        transactionTemplate.executeWithoutResult(status -> {
+            emailVerificationTokenRepository.deleteExpiredOrUsed(now);
+            passwordResetTokenRepository.deleteExpiredOrUsed(now);
+        });
 
         List<User> stale = userRepository.findByEmailVerifiedFalseAndRoleAndCreatedAtBefore(UserRole.CUSTOMER, cutoff);
+        int purged = 0;
         for (User user : stale) {
-            emailVerificationTokenRepository.deleteByUser(user);
-            passwordResetTokenRepository.deleteByUser(user);
-            refreshTokenRepository.revokeAllActiveByUser(user, now);
-            refreshTokenRepository.deleteByUser(user);
-            userRepository.delete(user);
+            try {
+                transactionTemplate.executeWithoutResult(status -> deleteUser(user, now));
+                purged++;
+            } catch (RuntimeException ex) {
+                log.warn("Skipped cleanup for unverified user {}: {}", user.getId(), ex.getMessage());
+            }
         }
-        if (!stale.isEmpty()) {
-            log.info("Purged {} stale unverified customer account(s)", stale.size());
+        if (purged > 0) {
+            log.info("Purged {} stale unverified customer account(s)", purged);
         }
+    }
+
+    private void deleteUser(User user, LocalDateTime now) {
+        emailVerificationTokenRepository.deleteByUser(user);
+        passwordResetTokenRepository.deleteByUser(user);
+        refreshTokenRepository.revokeAllActiveByUser(user, now);
+        refreshTokenRepository.deleteByUser(user);
+        userRepository.delete(user);
     }
 
     private LocalDateTime nowUtc() {

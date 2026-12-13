@@ -218,7 +218,7 @@ class AuthServiceImplTest {
         assertTrue(user.isEmailVerified());
         assertTrue(token.isUsed());
         verify(userRepository).save(user);
-        verify(emailVerificationTokenRepository).save(token);
+        verify(emailVerificationTokenRepository).markAllActiveUsedByUser(eq(user), any());
     }
 
     @Test

@@ -12,14 +12,19 @@ import com.hotel.hotel_reservation_system.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -39,7 +44,9 @@ class AuthControllerTest {
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.standaloneSetup(new AuthController(authService, authRateLimiter)).build();
+        AuthController controller = new AuthController(authService, authRateLimiter);
+        ReflectionTestUtils.setField(controller, "trustedProxyCount", 1);
+        mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
     @Test
@@ -101,5 +108,30 @@ class AuthControllerTest {
         mockMvc.perform(get("/api/v1/auth/me"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.email").value("test@example.com"));
+    }
+
+    @Test
+    void rateLimitKeyIgnoresSpoofedForwardedForPrefix() throws Exception {
+        doNothing().when(authRateLimiter).check(any(), any());
+        RegisterRequest request = new RegisterRequest();
+        request.setFullName("Test User");
+        request.setEmail("Test@Example.com");
+        request.setPhone("+85512345678");
+        request.setPassword("Password1!");
+
+        when(authService.register(any())).thenReturn(RegisterResponse.builder()
+                .id(1L).fullName("Test User").email("test@example.com")
+                .role(UserRole.CUSTOMER).emailVerified(false).build());
+
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header("X-Forwarded-For", "1.1.1.1, 9.9.9.9")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(authRateLimiter).check(eq("register"), keyCaptor.capture());
+        assertTrue(keyCaptor.getValue().startsWith("9.9.9.9:"),
+                "Rate-limit key must use the trusted proxy hop, not the spoofable leftmost value");
     }
 }

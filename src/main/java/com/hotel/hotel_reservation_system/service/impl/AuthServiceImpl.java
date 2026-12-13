@@ -169,6 +169,9 @@ public class AuthServiceImpl implements AuthService {
         if (!user.isActive()) {
             throw new UnauthorizedException("Account is inactive");
         }
+        if (!user.isEmailVerified()) {
+            throw new UnauthorizedException("Email is not verified");
+        }
 
         revokeRefreshToken(existing);
 
@@ -226,7 +229,6 @@ public class AuthServiceImpl implements AuthService {
         User user = token.getUser();
         token.setUsed(true);
         token.setUsedAt(nowUtc());
-        emailVerificationTokenRepository.save(token);
         emailVerificationTokenRepository.markAllActiveUsedByUser(user, nowUtc());
 
         if (!user.isEmailVerified()) {

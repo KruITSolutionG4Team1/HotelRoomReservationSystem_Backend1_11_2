@@ -40,6 +40,6 @@ public class EmailServiceImpl implements EmailService {
         message.setSubject(subject);
         message.setText(text);
         mailSender.send(message);
-        log.info("Sent email '{}' to {}", subject, to);
+        log.info("Sent email '{}'", subject);
     }
 }

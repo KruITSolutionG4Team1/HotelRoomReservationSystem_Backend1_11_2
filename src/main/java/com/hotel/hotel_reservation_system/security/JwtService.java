@@ -23,6 +23,8 @@ public class JwtService {
     @Value("${app.jwt.access-token-expiration-ms}")
     private long accessTokenExpirationMs;
 
+    private volatile SecretKey signingKey;
+
     public String generateAccessToken(UserDetails userDetails, Map<String, Object> extraClaims) {
         Date now = new Date();
         return Jwts.builder()
@@ -61,6 +63,20 @@ public class JwtService {
     }
 
     private SecretKey getSigningKey() {
+        SecretKey key = signingKey;
+        if (key == null) {
+            synchronized (this) {
+                key = signingKey;
+                if (key == null) {
+                    key = buildSigningKey();
+                    signingKey = key;
+                }
+            }
+        }
+        return key;
+    }
+
+    private SecretKey buildSigningKey() {
         byte[] keyBytes;
         try {
             keyBytes = Decoders.BASE64.decode(secret);

@@ -17,6 +17,7 @@ import com.hotel.hotel_reservation_system.service.AuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -30,6 +31,9 @@ public class AuthController {
 
     private final AuthService authService;
     private final AuthRateLimiter authRateLimiter;
+
+    @Value("${app.auth.rate-limit.trusted-proxy-count:1}")
+    private int trustedProxyCount;
 
     @PostMapping("/register")
     public ApiResponse<RegisterResponse> register(@Valid @RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
@@ -90,9 +94,21 @@ public class AuthController {
     }
 
     private String clientKey(HttpServletRequest request, String email) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        String ip = (forwarded != null && !forwarded.isBlank()) ? forwarded.split(",")[0].trim() : request.getRemoteAddr();
         String normalizedEmail = email == null ? "" : email.trim().toLowerCase();
-        return ip + ":" + normalizedEmail;
+        return resolveClientIp(request) + ":" + normalizedEmail;
+    }
+
+    private String resolveClientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.isBlank()) {
+            String[] hops = forwarded.split(",");
+            int trusted = Math.max(trustedProxyCount, 1);
+            int index = Math.max(hops.length - trusted, 0);
+            String candidate = hops[index].trim();
+            if (!candidate.isBlank()) {
+                return candidate;
+            }
+        }
+        return request.getRemoteAddr();
     }
 }
