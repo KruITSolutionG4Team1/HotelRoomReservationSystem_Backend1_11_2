@@ -10,6 +10,7 @@ import com.hotel.hotel_reservation_system.dto.response.room.RoomStatusHistoryRes
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
 import com.hotel.hotel_reservation_system.exception.GlobalExceptionHandler;
+import com.hotel.hotel_reservation_system.security.JwtAuthenticationFilter;
 import com.hotel.hotel_reservation_system.service.RoomService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +46,8 @@ class RoomControllerTest {
 
     @MockitoBean
     private RoomService roomService;
+    @MockitoBean
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
 
     @Test
     void createRoomReturnsCreatedEnvelope() throws Exception {
