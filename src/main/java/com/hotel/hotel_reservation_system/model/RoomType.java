@@ -67,7 +67,6 @@ public class RoomType extends AuditableEntity {
 
     @OneToMany(mappedBy = "roomType", fetch = FetchType.LAZY)
     private List<Room> rooms = new ArrayList<>();
-
     @Transient
     public Set<Facility> getFacilities() {
         Set<Facility> facilities = new HashSet<>();

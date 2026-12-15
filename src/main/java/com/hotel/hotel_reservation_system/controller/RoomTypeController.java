@@ -15,6 +15,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
@@ -34,6 +35,8 @@ public class RoomTypeController {
     private final RoomTypeService roomTypeService;
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    
     public ResponseEntity<ApiResponse<RoomTypeResponse>> create(@Valid @RequestBody CreateRoomTypeRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Room type created", roomTypeService.create(request)));
@@ -50,32 +53,38 @@ public class RoomTypeController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomTypeResponse> update(@PathVariable Long id, @Valid @RequestBody UpdateRoomTypeRequest request) {
         return ApiResponse.success("Room type updated", roomTypeService.update(id, request));
     }
 
     @PatchMapping("/{id}/active")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomTypeResponse> updateActive(@PathVariable Long id, @Valid @RequestBody UpdateRoomTypeActiveRequest request) {
         return ApiResponse.success("Room type status updated", roomTypeService.updateActive(id, request.getActive()));
     }
 
     @PutMapping("/{id}/facilities")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomTypeResponse> updateFacilities(@PathVariable Long id, @Valid @RequestBody UpdateRoomTypeFacilitiesRequest request) {
         return ApiResponse.success("Room type facilities updated", roomTypeService.updateFacilities(id, request));
     }
 
     @PostMapping("/{id}/images")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<RoomTypeImageResponse>> addImage(@PathVariable Long id, @Valid @RequestBody RoomTypeImageRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Room type image added", roomTypeService.addImage(id, request)));
     }
 
     @PatchMapping("/{id}/images/{imageId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomTypeImageResponse> updateImage(@PathVariable Long id, @PathVariable Long imageId, @Valid @RequestBody RoomTypeImageRequest request) {
         return ApiResponse.success("Room type image updated", roomTypeService.updateImage(id, imageId, request));
     }
 
     @DeleteMapping("/{id}/images/{imageId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<Void> deleteImage(@PathVariable Long id, @PathVariable Long imageId) {
         roomTypeService.deleteImage(id, imageId);
         return ApiResponse.success("Room type image deleted", null);

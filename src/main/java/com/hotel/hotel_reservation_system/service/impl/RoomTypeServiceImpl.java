@@ -18,6 +18,7 @@ import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.model.RoomTypeFacility;
 import com.hotel.hotel_reservation_system.repository.FacilityRepository;
 import com.hotel.hotel_reservation_system.repository.RoomPhotoRepository;
+import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
 import com.hotel.hotel_reservation_system.service.RoomTypeService;
 import jakarta.persistence.criteria.Predicate;
@@ -37,6 +38,7 @@ import java.util.List;
 public class RoomTypeServiceImpl implements RoomTypeService {
 
     private final RoomTypeRepository roomTypeRepository;
+    private final RoomRepository roomRepository;
     private final FacilityRepository facilityRepository;
     private final RoomPhotoRepository roomPhotoRepository;
     private final RoomMapper roomMapper;
@@ -79,6 +81,9 @@ public class RoomTypeServiceImpl implements RoomTypeService {
     @Transactional
     public RoomTypeResponse updateActive(Long id, boolean active) {
         RoomType roomType = getEntity(id);
+        if (!active && roomRepository.countByRoomTypeIdAndActiveTrue(id) > 0) {
+            throw new ConflictException("Cannot deactivate room type with active rooms; deactivate its rooms first");
+        }
         roomType.setActive(active);
         return roomMapper.toResponse(roomType);
     }

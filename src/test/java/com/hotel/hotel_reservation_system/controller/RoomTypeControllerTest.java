@@ -98,6 +98,24 @@ class RoomTypeControllerTest {
     }
 
     @Test
+    void createRoomTypeRejectsRoomSizeBelowNine() throws Exception {
+        mockMvc.perform(post("/api/v1/room-types")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "Tiny Room",
+                                  "category": "STANDARD",
+                                  "basePrice": 100.00,
+                                  "maxOccupancy": 2,
+                                  "roomSize": 8.99
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errors.roomSize").exists());
+    }
+
+    @Test
     void createRoomTypeDuplicateReturnsConflict() throws Exception {
         when(roomTypeService.create(any(CreateRoomTypeRequest.class)))
                 .thenThrow(new ConflictException("Room type name already exists"));

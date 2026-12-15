@@ -43,7 +43,7 @@ public class CreateRoomTypeRequest {
     @Size(max = 100, message = "Bed type must not exceed 100 characters")
     private String bedType;
 
-    @DecimalMin(value = "0.01", message = "Room size must be greater than 0")
+    @DecimalMin(value = "9.00", message = "Room size must be at least 9 m²")
     @Digits(integer = 6, fraction = 2, message = "Room size must have up to 6 integer digits and 2 decimal places")
     private BigDecimal roomSize;
 
