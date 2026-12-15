@@ -1,6 +1,5 @@
 package com.hotel.hotel_reservation_system.repository;
 
-import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.model.Room;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -15,6 +14,8 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
 
     boolean existsByRoomNumberIgnoreCaseAndIdNot(String roomNumber, Long id);
 
+    long countByRoomTypeIdAndActiveTrue(Long roomTypeId);
+
     @Query("""
             select rt.id as roomTypeId,
                    rt.name as roomTypeName,
@@ -28,10 +29,10 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
                    sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.CLEANING then 1L else 0L end) as cleaningRooms,
                    sum(case when r.active = true and r.status = com.hotel.hotel_reservation_system.enums.RoomStatus.MAINTENANCE then 1L else 0L end) as maintenanceRooms
             from RoomType rt
-            left join Room r on r.roomType = rt and (:status is null or r.status = :status)
+            left join Room r on r.roomType = rt
             where (:roomTypeId is null or rt.id = :roomTypeId)
             group by rt.id, rt.name, rt.active
             order by rt.name asc
             """)
-    List<RoomInventoryProjection> findInventory(@Param("roomTypeId") Long roomTypeId, @Param("status") RoomStatus status);
+    List<RoomInventoryProjection> findInventory(@Param("roomTypeId") Long roomTypeId);
 }

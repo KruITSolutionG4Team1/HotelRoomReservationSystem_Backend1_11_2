@@ -142,6 +142,7 @@ public class RoomMapper {
                 .totalRooms(value(projection.getTotalRooms()))
                 .activeRooms(value(projection.getActiveRooms()))
                 .inactiveRooms(value(projection.getInactiveRooms()))
+                .bookableRooms(Boolean.TRUE.equals(projection.getRoomTypeActive()) ? value(projection.getActiveRooms()) : 0L)
                 .readyRooms(value(projection.getReadyRooms()))
                 .occupiedRooms(value(projection.getOccupiedRooms()))
                 .dirtyRooms(value(projection.getDirtyRooms()))

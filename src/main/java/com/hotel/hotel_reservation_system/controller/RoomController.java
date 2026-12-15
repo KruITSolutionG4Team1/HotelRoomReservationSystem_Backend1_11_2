@@ -38,6 +38,7 @@ public class RoomController {
     private final RoomService roomService;
 
     @PostMapping
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<RoomDetailResponse>> create(@Valid @RequestBody CreateRoomRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Room created", roomService.create(request)));
@@ -54,17 +55,20 @@ public class RoomController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomDetailResponse> update(@PathVariable Long id, @Valid @RequestBody UpdateRoomRequest request) {
         return ApiResponse.success("Room updated", roomService.update(id, request));
     }
 
     @PatchMapping("/{id}/room-type")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomDetailResponse> assignRoomType(@PathVariable Long id,
             @Valid @RequestBody UpdateRoomTypeAssignmentRequest request) {
         return ApiResponse.success("Room type updated", roomService.assignRoomType(id, request.getRoomTypeId()));
     }
 
     @PatchMapping("/{id}/active")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<RoomDetailResponse> updateActive(@PathVariable Long id,
             @Valid @RequestBody UpdateRoomActiveRequest request) {
         return ApiResponse.success("Room active status updated", roomService.updateActive(id, request.getActive()));

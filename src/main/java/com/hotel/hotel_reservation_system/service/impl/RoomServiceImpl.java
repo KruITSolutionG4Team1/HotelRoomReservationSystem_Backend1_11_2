@@ -9,8 +9,11 @@ import com.hotel.hotel_reservation_system.dto.response.room.RoomDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.room.RoomResponse;
 import com.hotel.hotel_reservation_system.dto.response.room.RoomStatusHistoryResponse;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
+import com.hotel.hotel_reservation_system.enums.StaffDuty;
+import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
+import com.hotel.hotel_reservation_system.exception.ForbiddenException;
 import com.hotel.hotel_reservation_system.exception.ResourceNotFoundException;
 import com.hotel.hotel_reservation_system.mapper.RoomMapper;
 import com.hotel.hotel_reservation_system.model.Room;
@@ -19,6 +22,10 @@ import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.RoomInventoryProjection;
+import com.hotel.hotel_reservation_system.repository.UserRepository;
+import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
+import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.RoomService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -50,10 +57,21 @@ public class RoomServiceImpl implements RoomService {
         ALLOWED_TRANSITIONS.put(RoomStatus.MAINTENANCE, EnumSet.of(RoomStatus.READY, RoomStatus.DIRTY, RoomStatus.CLEANING));
     }
 
+    private static final Map<StaffDuty, Set<RoomStatus>> DUTY_ALLOWED_STATUSES = new EnumMap<>(StaffDuty.class);
+
+    static {
+        DUTY_ALLOWED_STATUSES.put(StaffDuty.FRONT_DESK,
+                EnumSet.of(RoomStatus.OCCUPIED, RoomStatus.DIRTY, RoomStatus.MAINTENANCE));
+        DUTY_ALLOWED_STATUSES.put(StaffDuty.HOUSEKEEPING,
+                EnumSet.of(RoomStatus.DIRTY, RoomStatus.CLEANING, RoomStatus.READY, RoomStatus.MAINTENANCE));
+    }
+
     private final RoomRepository roomRepository;
     private final RoomTypeRepository roomTypeRepository;
     private final RoomStatusHistoryRepository roomStatusHistoryRepository;
     private final RoomMapper roomMapper;
+    private final CurrentUserProvider currentUserProvider;
+    private final UserRepository userRepository;
 
     @Override
     @Transactional
@@ -113,6 +131,9 @@ public class RoomServiceImpl implements RoomService {
     @Transactional
     public RoomDetailResponse updateActive(Long id, boolean active) {
         Room room = getEntity(id);
+        if (!active && room.getStatus() == RoomStatus.OCCUPIED) {
+            throw new ConflictException("Cannot deactivate an occupied room");
+        }
         room.setActive(active);
         return roomMapper.toRoomDetailResponse(room);
     }
@@ -124,7 +145,18 @@ public class RoomServiceImpl implements RoomService {
             throw new BadRequestException("Room status is required");
         }
 
+        CustomUserDetails principal = currentUserProvider.requirePrincipal();
+        if (principal.getRole() == UserRole.STAFF) {
+            Set<RoomStatus> permitted = DUTY_ALLOWED_STATUSES.getOrDefault(principal.getDuty(), Set.of());
+            if (!permitted.contains(status)) {
+                throw new ForbiddenException("Your duty is not permitted to set room status " + status);
+            }
+        }
+
         Room room = getEntity(id);
+        if (!room.isActive()) {
+            throw new ConflictException("Cannot change status of an inactive room");
+        }
         RoomStatus currentStatus = room.getStatus();
         if (currentStatus == status) {
             throw new ConflictException("Room is already in status " + status);
@@ -146,6 +178,7 @@ public class RoomServiceImpl implements RoomService {
         history.setPreviousStatus(currentStatus);
         history.setNewStatus(status);
         history.setReason(StringUtils.hasText(reason) ? reason.trim() : null);
+        history.setChangedBy(userRepository.getReferenceById(principal.getId()));
         roomStatusHistoryRepository.save(history);
 
         return roomMapper.toRoomDetailResponse(room);
@@ -164,9 +197,22 @@ public class RoomServiceImpl implements RoomService {
         if (roomTypeId != null) {
             getRoomType(roomTypeId);
         }
-        return roomRepository.findInventory(roomTypeId, status).stream()
+        return roomRepository.findInventory(roomTypeId).stream()
+                .filter(projection -> roomTypeId != null || Boolean.TRUE.equals(projection.getRoomTypeActive()))
+                .filter(projection -> status == null || countForStatus(projection, status) > 0)
                 .map(roomMapper::toInventoryResponse)
                 .toList();
+    }
+
+    private long countForStatus(RoomInventoryProjection projection, RoomStatus status) {
+        Long count = switch (status) {
+            case READY -> projection.getReadyRooms();
+            case OCCUPIED -> projection.getOccupiedRooms();
+            case DIRTY -> projection.getDirtyRooms();
+            case CLEANING -> projection.getCleaningRooms();
+            case MAINTENANCE -> projection.getMaintenanceRooms();
+        };
+        return count == null ? 0L : count;
     }
 
     private Room getEntity(Long id) {

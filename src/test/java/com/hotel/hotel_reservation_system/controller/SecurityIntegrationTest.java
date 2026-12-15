@@ -1,9 +1,13 @@
 package com.hotel.hotel_reservation_system.controller;
 
+import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AuthService;
+import com.hotel.hotel_reservation_system.service.FacilityService;
+import com.hotel.hotel_reservation_system.service.RoomService;
+import com.hotel.hotel_reservation_system.service.RoomTypeService;
 import com.hotel.hotel_reservation_system.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +32,12 @@ class SecurityIntegrationTest {
     private AuthService authService;
     @MockitoBean
     private UserService userService;
+    @MockitoBean
+    private RoomService roomService;
+    @MockitoBean
+    private RoomTypeService roomTypeService;
+    @MockitoBean
+    private FacilityService facilityService;
 
     @Test
     void meRequiresAuthentication() throws Exception {
@@ -67,16 +77,84 @@ class SecurityIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void roomTypeWriteRejectsCustomer() throws Exception {
+        mockMvc.perform(post("/api/v1/room-types")
+                        .with(user(principal(UserRole.CUSTOMER)))
+                        .contentType("application/json")
+                        .content(validRoomTypeBody()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void roomTypeWriteAllowsAdmin() throws Exception {
+        mockMvc.perform(post("/api/v1/room-types")
+                        .with(user(principal(UserRole.ADMIN)))
+                        .contentType("application/json")
+                        .content(validRoomTypeBody()))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void roomCreateRejectsFrontDesk() throws Exception {
+        mockMvc.perform(post("/api/v1/rooms")
+                        .with(user(principal(UserRole.STAFF, StaffDuty.FRONT_DESK)))
+                        .contentType("application/json")
+                        .content(validRoomBody()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void roomReadAllowsFrontDesk() throws Exception {
+        mockMvc.perform(get("/api/v1/rooms")
+                        .with(user(principal(UserRole.STAFF, StaffDuty.FRONT_DESK))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void facilityWriteRejectsCustomer() throws Exception {
+        mockMvc.perform(post("/api/v1/facilities")
+                        .with(user(principal(UserRole.CUSTOMER)))
+                        .contentType("application/json")
+                        .content("{\"name\":\"WiFi\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void facilityWriteAllowsAdmin() throws Exception {
+        mockMvc.perform(post("/api/v1/facilities")
+                        .with(user(principal(UserRole.ADMIN)))
+                        .contentType("application/json")
+                        .content("{\"name\":\"WiFi\"}"))
+                .andExpect(status().isCreated());
+    }
+
     private CustomUserDetails principal(UserRole role) {
+        return principal(role, null);
+    }
+
+    private CustomUserDetails principal(UserRole role, StaffDuty duty) {
         User u = new User();
         u.setId(1L); u.setEmail("u@example.com"); u.setPasswordHash("pw");
-        u.setRole(role); u.setActive(true); u.setEmailVerified(true);
+        u.setRole(role); u.setStaffDuty(duty); u.setActive(true); u.setEmailVerified(true);
         return new CustomUserDetails(u);
     }
 
     private String validStaffBody() {
         return """
                 {"fullName":"Front Desk","email":"frontdesk@example.com","phone":"+85512345679","password":"Password1!","role":"STAFF","staffDuty":"FRONT_DESK"}
+                """;
+    }
+
+    private String validRoomTypeBody() {
+        return """
+                {"name":"Deluxe King","category":"DELUXE","basePrice":150.00,"maxOccupancy":2}
+                """;
+    }
+
+    private String validRoomBody() {
+        return """
+                {"roomTypeId":1,"roomNumber":"101"}
                 """;
     }
 }

@@ -16,6 +16,7 @@ public class AvailableRoomResponse {
     private long totalRooms;
     private long activeRooms;
     private long inactiveRooms;
+    private long bookableRooms;
     private long readyRooms;
     private long occupiedRooms;
     private long dirtyRooms;
