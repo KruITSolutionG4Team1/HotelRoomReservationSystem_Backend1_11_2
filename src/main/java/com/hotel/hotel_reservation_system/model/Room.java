@@ -50,4 +50,8 @@ public class Room extends AuditableEntity {
 
     @Column(name = "notes", columnDefinition = "TEXT")
     private String notes;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 }

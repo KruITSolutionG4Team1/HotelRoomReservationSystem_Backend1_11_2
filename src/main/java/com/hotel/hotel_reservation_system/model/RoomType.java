@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.ColumnDefault;
 
 import java.math.BigDecimal;
@@ -59,14 +60,20 @@ public class RoomType extends AuditableEntity {
     @Column(name = "is_active", nullable = false)
     private boolean active = true;
 
+    @BatchSize(size = 50)
     @OneToMany(mappedBy = "roomType", cascade = CascadeType.ALL, orphanRemoval = true)
     private Set<RoomTypeFacility> roomTypeFacilities = new HashSet<>();
 
+    @BatchSize(size = 50)
     @OneToMany(mappedBy = "roomType", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<RoomPhoto> photos = new ArrayList<>();
 
     @OneToMany(mappedBy = "roomType", fetch = FetchType.LAZY)
     private List<Room> rooms = new ArrayList<>();
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
     @Transient
     public Set<Facility> getFacilities() {
         Set<Facility> facilities = new HashSet<>();
