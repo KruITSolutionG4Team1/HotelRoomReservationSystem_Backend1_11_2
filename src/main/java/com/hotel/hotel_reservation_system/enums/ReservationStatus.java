@@ -7,5 +7,9 @@ public enum ReservationStatus {
     CHECKED_IN,
     CHECKED_OUT,
     CANCELED,
-    EXPIRED
+    COMPLETED,
+    EXPIRED;
+    public boolean blocksInventory() {
+        return this == PENDING || this == CONFIRMED || this == CHECKED_IN;
+    }
 }

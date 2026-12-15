@@ -23,6 +23,10 @@ import java.time.LocalDateTime;
         @UniqueConstraint(
             name = "uk_reservations_booking_reference",
             columnNames = "booking_reference"
+        ),
+        @UniqueConstraint(
+            name = "uk_reservations_customer_idempotency",
+            columnNames = {"customer_id", "idempotency_key"}
         )
     },
     indexes = {
@@ -90,6 +94,15 @@ public class Reservation extends AuditableEntity {
     @Column(name = "guest_count", nullable = false)
     private Integer guestCount = 1;
 
+    @Column(name = "adults", nullable = false)
+    private Integer adults = 1;
+
+    @Column(name = "children", nullable = false)
+    private Integer children = 0;
+
+    @Column(name = "room_quantity", nullable = false)
+    private Integer roomQuantity = 1;
+
     // ==========================================
     // PRICE SNAPSHOTS
     // ==========================================
@@ -154,6 +167,9 @@ public class Reservation extends AuditableEntity {
     )
     private BigDecimal totalAmount;
 
+    @Column(name = "currency", nullable = false, length = 3)
+    private String currency = "USD";
+
     // ==========================================
     // RESERVATION STATUS & SOURCE
     // ==========================================
@@ -192,6 +208,13 @@ public class Reservation extends AuditableEntity {
 
     @Column(name = "pending_expires_at")
     private LocalDateTime pendingExpiresAt;
+
+    @Column(name = "idempotency_key", length = 100)
+    private String idempotencyKey;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     // ==========================================
     // USER AUDIT RELATIONSHIPS

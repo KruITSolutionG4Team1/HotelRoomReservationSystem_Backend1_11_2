@@ -5,5 +5,8 @@ public enum RoomStatus {
     OCCUPIED,
     DIRTY,
     CLEANING,
-    MAINTENANCE
+    MAINTENANCE;
+    public boolean blocksAvailability() {
+        return this == MAINTENANCE;
+    }
 }
