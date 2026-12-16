@@ -1,11 +1,13 @@
 package com.hotel.hotel_reservation_system.repository;
 
+import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.model.Room;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 
 public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificationExecutor<Room> {
@@ -15,6 +17,8 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
     boolean existsByRoomNumberIgnoreCaseAndIdNot(String roomNumber, Long id);
 
     long countByRoomTypeIdAndActiveTrue(Long roomTypeId);
+
+    long countByRoomTypeIdAndActiveTrueAndStatus(Long roomTypeId, RoomStatus status);
 
     @Query("""
             select rt.id as roomTypeId,
@@ -34,5 +38,18 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
             group by rt.id, rt.name, rt.active
             order by rt.name asc
             """)
+
     List<RoomInventoryProjection> findInventory(@Param("roomTypeId") Long roomTypeId);
+
+    @Query("""
+            select count(r)
+            from Room r
+            where r.roomType.id = :roomTypeId
+              and r.active = true
+              and r.status not in :blockedStatuses
+            """)
+    long countEligibleRooms(
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("blockedStatuses") Collection<RoomStatus> blockedStatuses
+    );
 }
