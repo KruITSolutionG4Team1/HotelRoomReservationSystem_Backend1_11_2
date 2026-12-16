@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -150,9 +151,16 @@ public class AvailabilityServiceImpl implements AvailabilityService {
     }
 
     private List<RoomStatus> blockedRoomStatuses(LocalDate checkInDate) {
-        return Arrays.stream(RoomStatus.values())
-                .filter(RoomStatus::blocksAvailability)
-                .toList();
+        List<RoomStatus> statuses = new ArrayList<>(
+                Arrays.stream(RoomStatus.values())
+                        .filter(RoomStatus::blocksAvailability)
+                        .toList()
+        );
+        if (!checkInDate.isAfter(LocalDate.now(ZoneOffset.UTC))) {
+            statuses.add(RoomStatus.DIRTY);
+            statuses.add(RoomStatus.CLEANING);
+        }
+        return statuses;
     }
 
     private List<ReservationStatus> blockingReservationStatuses() {

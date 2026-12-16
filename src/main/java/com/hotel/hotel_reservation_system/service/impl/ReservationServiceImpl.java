@@ -1,5 +1,6 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
+import com.hotel.hotel_reservation_system.config.ReservationOperationsProperties;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationQuoteRequest;
@@ -9,6 +10,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGu
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
+import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.exception.BadRequestException;
@@ -20,11 +22,14 @@ import com.hotel.hotel_reservation_system.model.Guest;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.ReservationGuest;
 import com.hotel.hotel_reservation_system.model.ReservationGuestId;
+import com.hotel.hotel_reservation_system.model.ReservationStatusHistory;
 import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.repository.GuestRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationGuestRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationRepository;
+import com.hotel.hotel_reservation_system.repository.ReservationStatusHistoryRepository;
+import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
@@ -35,6 +40,7 @@ import com.hotel.hotel_reservation_system.service.ReservationPricingService;
 import com.hotel.hotel_reservation_system.service.ReservationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -43,6 +49,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,17 +59,18 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ReservationServiceImpl implements ReservationService {
 
-    private static final int HOLD_MINUTES = 15;
-
     private final ReservationRepository reservationRepository;
     private final RoomTypeRepository roomTypeRepository;
+    private final RoomRepository roomRepository;
     private final UserRepository userRepository;
     private final GuestRepository guestRepository;
     private final ReservationGuestRepository reservationGuestRepository;
+    private final ReservationStatusHistoryRepository reservationStatusHistoryRepository;
     private final CurrentUserProvider currentUserProvider;
     private final BookingPolicyService bookingPolicyService;
     private final ReservationPricingService reservationPricingService;
     private final AvailabilityService availabilityService;
+    private final ReservationOperationsProperties operationsProperties;
     private final ReservationMapper reservationMapper;
 
     @Override
@@ -73,7 +81,12 @@ public class ReservationServiceImpl implements ReservationService {
 
         RoomType roomType = roomTypeRepository.findById(request.getRoomTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Room type not found"));
-        validateCapacity(roomType, request.getAdults(), request.getChildren(), request.getRoomQuantity());
+        bookingPolicyService.validateRoomCapacity(
+                roomType.getMaxOccupancy(),
+                request.getAdults(),
+                request.getChildren(),
+                request.getRoomQuantity()
+        );
 
         long availableRooms = availabilityService.getAvailability(
                 request.getRoomTypeId(),
@@ -120,12 +133,107 @@ public class ReservationServiceImpl implements ReservationService {
         CustomUserDetails principal = requirePrincipal();
         Reservation reservation = findReservation(bookingReference);
         requireCanView(reservation, principal);
+        return toDetailResponse(reservation);
+    }
 
-        ReservationGuestResponse guest = reservationGuestRepository
-                .findPrimaryByReservationId(reservation.getId())
-                .map(link -> reservationMapper.toGuestResponse(link.getGuest()))
-                .orElse(null);
-        return reservationMapper.toDetailResponse(reservation, guest);
+    @Override
+    @Transactional
+    public ReservationDetailResponse confirm(String bookingReference) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        if (reservation.getStatus() != ReservationStatus.PENDING) {
+            throw new ConflictException("Only pending reservations can be confirmed");
+        }
+        if (isExpired(reservation)) {
+            throw new ConflictException("Pending reservation has expired");
+        }
+
+        applyTransition(
+                reservation,
+                ReservationStatus.CONFIRMED,
+                requireUser(principal.getId()),
+                "Reservation confirmed"
+        );
+        return toDetailResponse(reservation);
+    }
+
+    @Override
+    @Transactional
+    public ReservationDetailResponse cancel(String bookingReference) {
+        CustomUserDetails principal = requirePrincipal();
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        requireCanModify(reservation, principal);
+
+        if (reservation.getStatus() != ReservationStatus.PENDING
+                && reservation.getStatus() != ReservationStatus.CONFIRMED) {
+            throw new ConflictException("Reservation cannot be canceled in its current status");
+        }
+
+        applyTransition(
+                reservation,
+                ReservationStatus.CANCELED,
+                requireUser(principal.getId()),
+                "Reservation canceled"
+        );
+        return toDetailResponse(reservation);
+    }
+
+    @Override
+    @Transactional
+    public ReservationDetailResponse checkIn(String bookingReference) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        if (reservation.getStatus() != ReservationStatus.CONFIRMED) {
+            throw new ConflictException("Only confirmed reservations can be checked in");
+        }
+        if (!LocalDate.now(ZoneOffset.UTC).equals(reservation.getCheckInDate())) {
+            throw new BadRequestException("Check-in is only allowed on the check-in date");
+        }
+
+        long readyRooms = roomRepository.countByRoomTypeIdAndActiveTrueAndStatus(
+                reservation.getRoomType().getId(),
+                RoomStatus.READY
+        );
+        if (readyRooms < reservation.getRoomQuantity()) {
+            throw new ConflictException("Rooms are not ready for check-in");
+        }
+
+        applyTransition(
+                reservation,
+                ReservationStatus.CHECKED_IN,
+                requireUser(principal.getId()),
+                "Guest checked in"
+        );
+        return toDetailResponse(reservation);
+    }
+
+    @Override
+    @Transactional
+    public void expirePendingReservations() {
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        List<Long> reservationIds = reservationRepository.findExpirableReservationIds(
+                ReservationStatus.PENDING,
+                now,
+                PageRequest.of(0, operationsProperties.getExpiryBatchSize())
+        );
+
+        for (Long reservationId : reservationIds) {
+            reservationRepository.findByIdForUpdate(reservationId).ifPresent(reservation -> {
+                if (reservation.getStatus() != ReservationStatus.PENDING || !isExpired(reservation, now)) {
+                    return;
+                }
+                applyTransition(
+                        reservation,
+                        ReservationStatus.EXPIRED,
+                        null,
+                        "Pending reservation expired"
+                );
+            });
+        }
     }
 
     private ReservationResponse createReservation(
@@ -150,7 +258,12 @@ public class ReservationServiceImpl implements ReservationService {
                 return reservationMapper.toResponse(existing.get());
             }
         }
-        validateCapacity(roomType, request.getAdults(), request.getChildren(), request.getRoomQuantity());
+        bookingPolicyService.validateRoomCapacity(
+                roomType.getMaxOccupancy(),
+                request.getAdults(),
+                request.getChildren(),
+                request.getRoomQuantity()
+        );
 
         long availableRooms = availabilityService.getAvailability(
                 roomType.getId(),
@@ -171,26 +284,15 @@ public class ReservationServiceImpl implements ReservationService {
         Reservation reservation = reservationMapper.toEntity(request, customer, roomType);
         reservationMapper.applyPrice(reservation, price);
         reservation.setBookingReference(generateBookingReference());
-        reservation.setPendingExpiresAt(LocalDateTime.now(ZoneOffset.UTC).plusMinutes(HOLD_MINUTES));
+        reservation.setPendingExpiresAt(
+                LocalDateTime.now(ZoneOffset.UTC).plusMinutes(operationsProperties.getHoldMinutes())
+        );
         reservation.setCreatedBy(customer);
 
         Reservation saved = saveReservation(reservation, customer, idempotencyKey);
         savePrimaryGuest(saved, guestRequest);
+        saveStatusHistory(saved, null, saved.getStatus(), customer, "Reservation created");
         return reservationMapper.toResponse(saved);
-    }
-
-    private void validateCapacity(
-            RoomType roomType,
-            Integer adults,
-            Integer children,
-            Integer roomQuantity
-    ) {
-        if (roomType.getMaxOccupancy() == null || roomType.getMaxOccupancy() < 1) {
-            throw new BadRequestException("Room type capacity is not configured");
-        }
-        if (adults + children > roomType.getMaxOccupancy() * roomQuantity) {
-            throw new BadRequestException("Guest count exceeds room capacity");
-        }
     }
 
     private Reservation saveReservation(Reservation reservation, User customer, String idempotencyKey) {
@@ -226,9 +328,59 @@ public class ReservationServiceImpl implements ReservationService {
         reservationGuestRepository.save(reservationGuest);
     }
 
+    private void applyTransition(
+            Reservation reservation,
+            ReservationStatus newStatus,
+            User changedBy,
+            String reason
+    ) {
+        ReservationStatus previousStatus = reservation.getStatus();
+        reservation.setStatus(newStatus);
+        if (newStatus != ReservationStatus.PENDING) {
+            reservation.setPendingExpiresAt(null);
+        }
+        saveStatusHistory(reservation, previousStatus, newStatus, changedBy, reason);
+    }
+
+    private void saveStatusHistory(
+            Reservation reservation,
+            ReservationStatus previousStatus,
+            ReservationStatus newStatus,
+            User changedBy,
+            String reason
+    ) {
+        ReservationStatusHistory history = new ReservationStatusHistory();
+        history.setReservation(reservation);
+        history.setPreviousStatus(previousStatus);
+        history.setNewStatus(newStatus);
+        history.setChangedBy(changedBy);
+        history.setReason(reason);
+        reservationStatusHistoryRepository.save(history);
+    }
+
+    private ReservationDetailResponse toDetailResponse(Reservation reservation) {
+        ReservationGuestResponse guest = reservationGuestRepository
+                .findPrimaryByReservationId(reservation.getId())
+                .map(link -> reservationMapper.toGuestResponse(link.getGuest()))
+                .orElse(null);
+        List<ReservationStatusHistory> history =
+                reservationStatusHistoryRepository.findByReservationIdOrderByCreatedAtAsc(reservation.getId());
+        return reservationMapper.toDetailResponse(reservation, guest, history);
+    }
+
     private Reservation findReservation(String bookingReference) {
         return reservationRepository.findByBookingReference(bookingReference)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    }
+
+    private Reservation findReservationForUpdate(String bookingReference) {
+        return reservationRepository.findByBookingReferenceForUpdate(bookingReference)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    }
+
+    private User requireUser(Long userId) {
+        return userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
     }
 
     private CustomUserDetails requirePrincipal() {
@@ -244,9 +396,18 @@ public class ReservationServiceImpl implements ReservationService {
         return principal.getRole() == UserRole.STAFF && principal.getDuty() == duty;
     }
 
+    private boolean isOperationalStaff(CustomUserDetails principal) {
+        return isAdmin(principal) || isStaffWithDuty(principal, StaffDuty.FRONT_DESK);
+    }
+
+    private void requireOperationalStaff(CustomUserDetails principal) {
+        if (!isOperationalStaff(principal)) {
+            throw new ForbiddenException("Staff or admin access required");
+        }
+    }
+
     private void requireCanView(Reservation reservation, CustomUserDetails principal) {
-        if (isAdmin(principal)
-                || isStaffWithDuty(principal, StaffDuty.FRONT_DESK)
+        if (isOperationalStaff(principal)
                 || isStaffWithDuty(principal, StaffDuty.HOUSEKEEPING)
                 || isOwner(reservation, principal)) {
             return;
@@ -254,9 +415,25 @@ public class ReservationServiceImpl implements ReservationService {
         throw new ForbiddenException("You cannot access this reservation");
     }
 
+    private void requireCanModify(Reservation reservation, CustomUserDetails principal) {
+        if (isOperationalStaff(principal) || isOwner(reservation, principal)) {
+            return;
+        }
+        throw new ForbiddenException("You cannot modify this reservation");
+    }
+
     private boolean isOwner(Reservation reservation, CustomUserDetails principal) {
         return principal.getRole() == UserRole.CUSTOMER
                 && reservation.getCustomer().getId().equals(principal.getId());
+    }
+
+    private boolean isExpired(Reservation reservation) {
+        return isExpired(reservation, LocalDateTime.now(ZoneOffset.UTC));
+    }
+
+    private boolean isExpired(Reservation reservation, LocalDateTime now) {
+        return reservation.getPendingExpiresAt() != null
+                && !reservation.getPendingExpiresAt().isAfter(now);
     }
 
     private void validateGuestRequest(ReservationGuestRequest request) {

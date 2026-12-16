@@ -9,4 +9,6 @@ public interface BookingPolicyService {
     void validateGuestCounts(Integer adults, Integer children);
 
     void validateRoomQuantity(Integer roomQuantity);
+
+    void validateRoomCapacity(Integer maxOccupancy, Integer adults, Integer children, Integer roomQuantity);
 }

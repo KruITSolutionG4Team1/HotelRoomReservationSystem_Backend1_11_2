@@ -1,0 +1,197 @@
+package com.hotel.hotel_reservation_system.controller;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationQuoteRequest;
+import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdownResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.enums.ReservationStatus;
+import com.hotel.hotel_reservation_system.exception.GlobalExceptionHandler;
+import com.hotel.hotel_reservation_system.security.JwtAuthenticationFilter;
+import com.hotel.hotel_reservation_system.service.ReservationService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = ReservationController.class)
+@AutoConfigureMockMvc(addFilters = false)
+@Import(GlobalExceptionHandler.class)
+class ReservationControllerTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
+
+    @MockitoBean
+    private ReservationService reservationService;
+    @MockitoBean
+    private JwtAuthenticationFilter jwtAuthenticationFilter;
+
+    @Test
+    void quoteReturnsPriceBreakdown() throws Exception {
+        LocalDate checkInDate = LocalDate.now(ZoneOffset.UTC).plusDays(1);
+        LocalDate checkOutDate = checkInDate.plusDays(2);
+        when(reservationService.quote(any(ReservationQuoteRequest.class))).thenReturn(
+                ReservationQuoteResponse.builder()
+                        .roomTypeId(1L)
+                        .checkInDate(checkInDate)
+                        .checkOutDate(checkOutDate)
+                        .adults(2)
+                        .children(0)
+                        .roomQuantity(1)
+                        .availableRooms(4)
+                        .price(price())
+                        .build()
+        );
+
+        mockMvc.perform(post("/api/v1/reservations/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(quoteRequest())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.availableRooms").value(4))
+                .andExpect(jsonPath("$.data.price.totalAmount").value(220.00));
+    }
+
+    @Test
+    void createReturnsCreatedEnvelope() throws Exception {
+        when(reservationService.create(any(CreateReservationRequest.class))).thenReturn(
+                ReservationResponse.builder()
+                        .bookingReference("RS-20261215-ABC12345")
+                        .status(ReservationStatus.PENDING)
+                        .build()
+        );
+
+        mockMvc.perform(post("/api/v1/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createRequest())))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("Reservation created"))
+                .andExpect(jsonPath("$.data.bookingReference").value("RS-20261215-ABC12345"));
+    }
+
+    @Test
+    void createRejectsInvalidRequest() throws Exception {
+        mockMvc.perform(post("/api/v1/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void findByReferenceReturnsReservationDetail() throws Exception {
+        when(reservationService.findByReference(eq("RS-20261215-ABC12345"))).thenReturn(
+                ReservationDetailResponse.builder()
+                        .bookingReference("RS-20261215-ABC12345")
+                        .status(ReservationStatus.PENDING)
+                        .build()
+        );
+
+        mockMvc.perform(get("/api/v1/reservations/RS-20261215-ABC12345"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingReference").value("RS-20261215-ABC12345"))
+                .andExpect(jsonPath("$.data.status").value("PENDING"));
+    }
+
+    @Test
+    void confirmCancelAndCheckInEndpointsReturnUpdatedDetail() throws Exception {
+        String reference = "RS-20261215-ABC12345";
+        ReservationDetailResponse detail = ReservationDetailResponse.builder()
+                .bookingReference(reference)
+                .status(ReservationStatus.CONFIRMED)
+                .build();
+        when(reservationService.confirm(eq(reference))).thenReturn(detail);
+        when(reservationService.cancel(eq(reference))).thenReturn(detail);
+        when(reservationService.checkIn(eq(reference))).thenReturn(detail);
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/confirm", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingReference").value(reference));
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/cancel", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingReference").value(reference));
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/check-in", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingReference").value(reference));
+    }
+
+    @Test
+    void createRejectsExcessiveGuestCount() throws Exception {
+        CreateReservationRequest request = createRequest();
+        request.setAdults(13);
+
+        mockMvc.perform(post("/api/v1/reservations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    private ReservationQuoteRequest quoteRequest() {
+        ReservationQuoteRequest request = new ReservationQuoteRequest();
+        request.setRoomTypeId(1L);
+        request.setCheckInDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        request.setCheckOutDate(LocalDate.now(ZoneOffset.UTC).plusDays(3));
+        request.setAdults(2);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+        return request;
+    }
+
+    private CreateReservationRequest createRequest() {
+        CreateReservationRequest request = new CreateReservationRequest();
+        request.setRoomTypeId(1L);
+        request.setCheckInDate(LocalDate.now(ZoneOffset.UTC).plusDays(1));
+        request.setCheckOutDate(LocalDate.now(ZoneOffset.UTC).plusDays(3));
+        request.setAdults(2);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+        ReservationGuestRequest guest = new ReservationGuestRequest();
+        guest.setFullName("Jane Doe");
+        guest.setEmail("jane@example.com");
+        guest.setPhone("+15551234567");
+        request.setGuest(guest);
+        return request;
+    }
+
+    private PriceBreakdownResponse price() {
+        return PriceBreakdownResponse.builder()
+                .nights(2)
+                .rooms(1)
+                .nightlyRate(new BigDecimal("100.00"))
+                .subtotal(new BigDecimal("200.00"))
+                .additionalFees(BigDecimal.ZERO)
+                .discountAmount(BigDecimal.ZERO)
+                .taxRate(new BigDecimal("0.10"))
+                .taxAmount(new BigDecimal("20.00"))
+                .totalAmount(new BigDecimal("220.00"))
+                .currency("USD")
+                .build();
+    }
+}

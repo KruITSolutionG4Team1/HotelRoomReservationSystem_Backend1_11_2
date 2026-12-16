@@ -5,14 +5,18 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdow
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationTimelineResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.model.Guest;
 import com.hotel.hotel_reservation_system.model.Reservation;
+import com.hotel.hotel_reservation_system.model.ReservationStatusHistory;
 import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.model.User;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
+import java.util.List;
 
 @Component
 @RequiredArgsConstructor
@@ -75,6 +79,14 @@ public class ReservationMapper {
             Reservation reservation,
             ReservationGuestResponse guest
     ) {
+        return toDetailResponse(reservation, guest, List.of());
+    }
+
+    public ReservationDetailResponse toDetailResponse(
+            Reservation reservation,
+            ReservationGuestResponse guest,
+            List<ReservationStatusHistory> history
+    ) {
         return ReservationDetailResponse.builder()
                 .bookingReference(reservation.getBookingReference())
                 .status(reservation.getStatus())
@@ -94,6 +106,20 @@ public class ReservationMapper {
                 .pendingExpiresAt(reservation.getPendingExpiresAt())
                 .createdAt(reservation.getCreatedAt())
                 .updatedAt(reservation.getUpdatedAt())
+                .timeline(history.stream().map(this::toTimelineResponse).toList())
+                .build();
+    }
+
+    public ReservationTimelineResponse toTimelineResponse(ReservationStatusHistory history) {
+        User changedBy = history.getChangedBy();
+        String changedByName = changedBy == null
+                ? "SYSTEM"
+                : changedBy.getFullName() != null ? changedBy.getFullName() : changedBy.getEmail();
+        return ReservationTimelineResponse.builder()
+                .status(history.getNewStatus())
+                .changedAt(history.getCreatedAt())
+                .changedBy(changedByName)
+                .reason(history.getReason())
                 .build();
     }
 

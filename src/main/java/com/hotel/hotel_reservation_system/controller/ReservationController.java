@@ -25,6 +25,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class ReservationController {
 
+    private static final String OPERATIONAL_STAFF =
+            "hasAnyRole('ADMIN','SUPER_ADMIN') or (hasRole('STAFF') and hasAuthority('DUTY_FRONT_DESK'))";
+
     private final ReservationService reservationService;
 
     @PostMapping("/quote")
@@ -34,7 +37,7 @@ public class ReservationController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','SUPER_ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','SUPER_ADMIN') or " + OPERATIONAL_STAFF)
     public ResponseEntity<ApiResponse<ReservationResponse>> create(
             @Valid @RequestBody CreateReservationRequest request
     ) {
@@ -47,5 +50,22 @@ public class ReservationController {
             + "or (hasRole('STAFF') and hasAnyAuthority('DUTY_FRONT_DESK','DUTY_HOUSEKEEPING'))")
     public ApiResponse<ReservationDetailResponse> findByReference(@PathVariable String bookingReference) {
         return ApiResponse.success(reservationService.findByReference(bookingReference));
+    }
+
+    @PostMapping("/{bookingReference}/confirm")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<ReservationDetailResponse> confirm(@PathVariable String bookingReference) {
+        return ApiResponse.success("Reservation confirmed", reservationService.confirm(bookingReference));
+    }
+
+    @PostMapping("/{bookingReference}/cancel")
+    public ApiResponse<ReservationDetailResponse> cancel(@PathVariable String bookingReference) {
+        return ApiResponse.success("Reservation canceled", reservationService.cancel(bookingReference));
+    }
+
+    @PostMapping("/{bookingReference}/check-in")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<ReservationDetailResponse> checkIn(@PathVariable String bookingReference) {
+        return ApiResponse.success("Guest checked in", reservationService.checkIn(bookingReference));
     }
 }

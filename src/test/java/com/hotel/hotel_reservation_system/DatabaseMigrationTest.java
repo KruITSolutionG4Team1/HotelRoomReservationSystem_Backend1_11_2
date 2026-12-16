@@ -51,13 +51,13 @@ class DatabaseMigrationTest {
 
     @Test
     void v1MigrationAppliesAndRepositoriesLoad() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("4");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("5");
 
         Integer tableCount = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()",
             Integer.class
         );
-        assertThat(tableCount).isEqualTo(31);
+        assertThat(tableCount).isEqualTo(32);
 
         assertThat(userRepository.count()).isZero();
         assertThat(telegramNotificationRepository.count()).isZero();

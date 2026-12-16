@@ -13,4 +13,12 @@ public interface ReservationService {
     ReservationResponse create(CreateReservationRequest request);
 
     ReservationDetailResponse findByReference(String bookingReference);
+
+    ReservationDetailResponse confirm(String bookingReference);
+
+    ReservationDetailResponse cancel(String bookingReference);
+
+    ReservationDetailResponse checkIn(String bookingReference);
+
+    void expirePendingReservations();
 }

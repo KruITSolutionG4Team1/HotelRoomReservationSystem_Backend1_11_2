@@ -18,6 +18,8 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
 
     long countByRoomTypeIdAndActiveTrue(Long roomTypeId);
 
+    long countByRoomTypeIdAndActiveTrueAndStatus(Long roomTypeId, RoomStatus status);
+
     @Query("""
             select rt.id as roomTypeId,
                    rt.name as roomTypeName,

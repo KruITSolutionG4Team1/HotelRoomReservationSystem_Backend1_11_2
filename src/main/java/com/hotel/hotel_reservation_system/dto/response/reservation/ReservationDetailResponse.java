@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Getter
 @Builder
@@ -35,4 +36,5 @@ public class ReservationDetailResponse {
     private LocalDateTime pendingExpiresAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    private List<ReservationTimelineResponse> timeline;
 }
