@@ -9,8 +9,18 @@ import org.springframework.data.repository.query.Param;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.Optional;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long> {
+
+    boolean existsByBookingReference(String bookingReference);
+
+    Optional<Reservation> findByBookingReference(String bookingReference);
+
+    Optional<Reservation> findByCustomerIdAndIdempotencyKey(
+            Long customerId,
+            String idempotencyKey
+    );
 
     @Query("""
             select coalesce(sum(r.roomQuantity), 0L)

@@ -1,5 +1,16 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationQuoteRequest;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+
 public interface ReservationService {
-    
+
+    ReservationQuoteResponse quote(ReservationQuoteRequest request);
+
+    ReservationResponse create(CreateReservationRequest request);
+
+    ReservationDetailResponse findByReference(String bookingReference);
 }
