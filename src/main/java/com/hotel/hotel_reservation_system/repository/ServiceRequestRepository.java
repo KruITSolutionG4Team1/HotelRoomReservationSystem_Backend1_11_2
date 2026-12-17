@@ -40,5 +40,4 @@ public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, 
 
     @EntityGraph(attributePaths = {"reservation", "assignedTo", "customer"})
     Optional<ServiceRequest> findWithDetailsById(Long id);
-} 
-
+}
