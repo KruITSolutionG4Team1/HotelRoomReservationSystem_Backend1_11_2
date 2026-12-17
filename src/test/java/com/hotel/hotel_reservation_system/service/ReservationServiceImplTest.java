@@ -73,6 +73,8 @@ class ReservationServiceImplTest {
     @Mock
     private AvailabilityService availabilityService;
     @Mock
+    private NotificationService notificationService;
+    @Mock
     private ReservationOperationsProperties operationsProperties;
     @Mock
     private ReservationMapper reservationMapper;
@@ -180,6 +182,54 @@ class ReservationServiceImplTest {
         verify(reservationPricingService, never()).quote(any());
     }
 
+    @Test
+    void checkOutRequiresCheckedInReservation() {
+        Reservation reservation = reservation();
+        reservation.setStatus(ReservationStatus.CONFIRMED);
+        reservation.setBookingReference("RS-TEST");
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
+
+        assertThrows(ConflictException.class, () -> reservationService.checkOut("RS-TEST"));
+    }
+
+    @Test
+    void completeRequiresCheckedOutReservation() {
+        Reservation reservation = reservation();
+        reservation.setStatus(ReservationStatus.CHECKED_IN);
+        reservation.setBookingReference("RS-TEST");
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
+
+        assertThrows(ConflictException.class, () -> reservationService.complete("RS-TEST"));
+    }
+
+    @Test
+    void checkOutAndCompletePersistTransitions() {
+        Reservation reservation = reservation();
+        reservation.setStatus(ReservationStatus.CHECKED_IN);
+        reservation.setBookingReference("RS-TEST");
+        reservation.setRoomType(roomType());
+        reservation.setCustomer(customer());
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff()));
+        when(reservationGuestRepository.findPrimaryByReservationId(any())).thenReturn(Optional.empty());
+        when(reservationStatusHistoryRepository.findByReservationIdOrderByCreatedAtAsc(any())).thenReturn(java.util.List.of());
+        when(reservationMapper.toDetailResponse(any(), any(), any())).thenReturn(com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse.builder().bookingReference("RS-TEST").build());
+
+        reservationService.checkOut("RS-TEST");
+        assertEquals(ReservationStatus.CHECKED_OUT, reservation.getStatus());
+
+        reservation.setStatus(ReservationStatus.CHECKED_OUT);
+        reservationService.complete("RS-TEST");
+        assertEquals(ReservationStatus.COMPLETED, reservation.getStatus());
+        verify(notificationService, org.mockito.Mockito.atLeast(2)).notifyUser(any(), any(), any(), any(), any(), any());
+    }
+
     private CreateReservationRequest createRequest() {
         CreateReservationRequest request = new CreateReservationRequest();
         request.setRoomTypeId(1L);
@@ -201,6 +251,15 @@ class ReservationServiceImplTest {
         user.setId(7L);
         user.setEmail("customer@example.com");
         user.setRole(UserRole.CUSTOMER);
+        return user;
+    }
+
+    private User staff() {
+        User user = new User();
+        user.setId(9L);
+        user.setEmail("staff@example.com");
+        user.setRole(UserRole.STAFF);
+        user.setStaffDuty(com.hotel.hotel_reservation_system.enums.StaffDuty.FRONT_DESK);
         return user;
     }
 

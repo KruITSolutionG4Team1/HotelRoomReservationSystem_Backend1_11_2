@@ -20,5 +20,9 @@ public interface ReservationService {
 
     ReservationDetailResponse checkIn(String bookingReference);
 
+    ReservationDetailResponse checkOut(String bookingReference);
+
+    ReservationDetailResponse complete(String bookingReference);
+
     void expirePendingReservations();
 }

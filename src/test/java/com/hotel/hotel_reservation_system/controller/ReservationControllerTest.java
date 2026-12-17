@@ -127,6 +127,8 @@ class ReservationControllerTest {
         when(reservationService.confirm(eq(reference))).thenReturn(detail);
         when(reservationService.cancel(eq(reference))).thenReturn(detail);
         when(reservationService.checkIn(eq(reference))).thenReturn(detail);
+        when(reservationService.checkOut(eq(reference))).thenReturn(detail);
+        when(reservationService.complete(eq(reference))).thenReturn(detail);
 
         mockMvc.perform(post("/api/v1/reservations/{reference}/confirm", reference))
                 .andExpect(status().isOk())
@@ -139,6 +141,14 @@ class ReservationControllerTest {
         mockMvc.perform(post("/api/v1/reservations/{reference}/check-in", reference))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.bookingReference").value(reference));
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/check-out", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Guest checked out"));
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/complete", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Reservation completed"));
     }
 
     @Test
