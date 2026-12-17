@@ -7,6 +7,8 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDe
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.service.ReservationService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @PreAuthorize("isAuthenticated()")
 @RequestMapping("/api/v1/reservations")
 @RequiredArgsConstructor
+@Tag(name = "Reservations", description = "Reservation lifecycle and quote endpoints")
 public class ReservationController {
 
     private static final String OPERATIONAL_STAFF =
@@ -30,12 +33,14 @@ public class ReservationController {
 
     private final ReservationService reservationService;
 
+    @Operation(summary = "Quote a reservation price")
     @PostMapping("/quote")
     @PreAuthorize("permitAll()")
     public ApiResponse<ReservationQuoteResponse> quote(@Valid @RequestBody ReservationQuoteRequest request) {
         return ApiResponse.success(reservationService.quote(request));
     }
 
+    @Operation(summary = "Create a reservation")
     @PostMapping
     @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','SUPER_ADMIN') or " + OPERATIONAL_STAFF)
     public ResponseEntity<ApiResponse<ReservationResponse>> create(
@@ -45,6 +50,7 @@ public class ReservationController {
                 .body(ApiResponse.success("Reservation created", reservationService.create(request)));
     }
 
+    @Operation(summary = "Get reservation detail by booking reference")
     @GetMapping("/{bookingReference}")
     @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','SUPER_ADMIN') "
             + "or (hasRole('STAFF') and hasAnyAuthority('DUTY_FRONT_DESK','DUTY_HOUSEKEEPING'))")
@@ -52,20 +58,37 @@ public class ReservationController {
         return ApiResponse.success(reservationService.findByReference(bookingReference));
     }
 
+    @Operation(summary = "Confirm a pending reservation")
     @PostMapping("/{bookingReference}/confirm")
     @PreAuthorize(OPERATIONAL_STAFF)
     public ApiResponse<ReservationDetailResponse> confirm(@PathVariable String bookingReference) {
         return ApiResponse.success("Reservation confirmed", reservationService.confirm(bookingReference));
     }
 
+    @Operation(summary = "Cancel a reservation")
     @PostMapping("/{bookingReference}/cancel")
     public ApiResponse<ReservationDetailResponse> cancel(@PathVariable String bookingReference) {
         return ApiResponse.success("Reservation canceled", reservationService.cancel(bookingReference));
     }
 
+    @Operation(summary = "Check in a confirmed reservation")
     @PostMapping("/{bookingReference}/check-in")
     @PreAuthorize(OPERATIONAL_STAFF)
     public ApiResponse<ReservationDetailResponse> checkIn(@PathVariable String bookingReference) {
         return ApiResponse.success("Guest checked in", reservationService.checkIn(bookingReference));
+    }
+
+    @Operation(summary = "Check out a checked-in reservation")
+    @PostMapping("/{bookingReference}/check-out")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<ReservationDetailResponse> checkOut(@PathVariable String bookingReference) {
+        return ApiResponse.success("Guest checked out", reservationService.checkOut(bookingReference));
+    }
+
+    @Operation(summary = "Complete a checked-out reservation")
+    @PostMapping("/{bookingReference}/complete")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<ReservationDetailResponse> complete(@PathVariable String bookingReference) {
+        return ApiResponse.success("Reservation completed", reservationService.complete(bookingReference));
     }
 }
