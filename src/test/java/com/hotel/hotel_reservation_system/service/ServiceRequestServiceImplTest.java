@@ -1,5 +1,8 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.service_request.AssignServiceRequest;
+import com.hotel.hotel_reservation_system.dto.request.service_request.CancelServiceRequest;
+import com.hotel.hotel_reservation_system.dto.request.service_request.CompleteServiceRequest;
 import com.hotel.hotel_reservation_system.dto.request.service_request.CreateServiceRequest;
 import com.hotel.hotel_reservation_system.dto.response.service_request.ServiceRequestResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
@@ -30,6 +33,7 @@ import java.time.ZoneOffset;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -134,4 +138,56 @@ class ServiceRequestServiceImplTest {
         return reservation;
     }
 
+    @Test
+    void assignRejectsCustomerAssignee() {
+        ServiceRequest entity = serviceRequest(11L, ServiceRequestStatus.REQUESTED);
+        AssignServiceRequest request = new AssignServiceRequest();
+        request.setAssignedToUserId(22L);
+        User assignee = customer();
+        assignee.setId(22L);
+
+        when(serviceRequestRepository.findWithDetailsById(11L)).thenReturn(Optional.of(entity));
+        when(userRepository.findById(22L)).thenReturn(Optional.of(assignee));
+
+        assertThrows(BadRequestException.class, () -> serviceRequestService.assign(11L, request));
+    }
+
+    @Test
+    void acknowledgeRejectsInvalidTransition() {
+        ServiceRequest entity = serviceRequest(11L, ServiceRequestStatus.COMPLETED);
+        when(serviceRequestRepository.findWithDetailsById(11L)).thenReturn(Optional.of(entity));
+
+        assertThrows(BadRequestException.class, () -> serviceRequestService.acknowledge(11L));
+    }
+
+    @Test
+    void completeRequiresNotesAndSetsResolvedState() {
+        ServiceRequest entity = serviceRequest(11L, ServiceRequestStatus.IN_PROGRESS);
+        CompleteServiceRequest request = new CompleteServiceRequest();
+        request.setResolutionNotes("Delivered and confirmed");
+        ServiceRequestResponse expected = ServiceRequestResponse.builder().id(11L).status(ServiceRequestStatus.COMPLETED).build();
+
+        when(serviceRequestRepository.findWithDetailsById(11L)).thenReturn(Optional.of(entity));
+        when(serviceRequestRepository.save(any(ServiceRequest.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(serviceRequestMapper.toResponse(any(ServiceRequest.class))).thenReturn(expected);
+
+        assertSame(expected, serviceRequestService.complete(11L, request));
+
+        ArgumentCaptor<ServiceRequest> captor = ArgumentCaptor.forClass(ServiceRequest.class);
+        verify(serviceRequestRepository).save(captor.capture());
+        assertEquals(ServiceRequestStatus.COMPLETED, captor.getValue().getStatus());
+        assertEquals("Delivered and confirmed", captor.getValue().getResolutionNotes());
+        assertNotNull(captor.getValue().getResolvedAt());
+    }
+
+    private ServiceRequest serviceRequest(Long id, ServiceRequestStatus status) {
+        ServiceRequest request = new ServiceRequest();
+        request.setId(id);
+        request.setCustomer(customer());
+        request.setReservation(reservation(7L));
+        request.setCategory("EXTRA_TOWELS");
+        request.setTitle("More towels");
+        request.setStatus(status);
+        return request;
+      }
 }
