@@ -1,14 +1,18 @@
 package com.hotel.hotel_reservation_system.mapper;
 
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
+import com.hotel.hotel_reservation_system.dto.response.reservation.MyReservationDetailResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.MyReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdownResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationPaymentSummaryResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationTimelineResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.model.Guest;
+import com.hotel.hotel_reservation_system.model.Payment;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.ReservationStatusHistory;
 import com.hotel.hotel_reservation_system.model.RoomType;
@@ -143,6 +147,72 @@ public class ReservationMapper {
                 .taxAmount(reservation.getTaxAmount())
                 .totalAmount(reservation.getTotalAmount())
                 .currency(reservation.getCurrency())
+                .build();
+    }
+
+    public MyReservationSummaryResponse toMySummary(Reservation reservation) {
+        return MyReservationSummaryResponse.builder()
+                .bookingReference(reservation.getBookingReference())
+                .status(reservation.getStatus())
+                .roomTypeId(reservation.getRoomType().getId())
+                .roomTypeName(reservation.getRoomType().getName())
+                .checkInDate(reservation.getCheckInDate())
+                .checkOutDate(reservation.getCheckOutDate())
+                .roomQuantity(reservation.getRoomQuantity())
+                .guestCount(reservation.getGuestCount())
+                .totalAmount(reservation.getTotalAmount())
+                .currency(reservation.getCurrency())
+                .createdAt(reservation.getCreatedAt())
+                .build();
+    }
+
+    public ReservationPaymentSummaryResponse toPaymentSummary(Payment payment) {
+        if (payment == null) {
+            return null;
+        }
+        return ReservationPaymentSummaryResponse.builder()
+                .paymentId(payment.getId())
+                .status(payment.getPaymentStatus())
+                .amount(payment.getAmount())
+                .receiptNumber(payment.getReceiptNumber())
+                .paidAt(payment.getPaidAt())
+                .build();
+    }
+
+    public MyReservationDetailResponse toMyDetail(
+            Reservation reservation,
+            ReservationPaymentSummaryResponse paymentSummary,
+            List<ReservationStatusHistory> history
+    ) {
+        return toMyDetail(reservation, paymentSummary, null, history);
+    }
+
+    public MyReservationDetailResponse toMyDetail(
+            Reservation reservation,
+            ReservationPaymentSummaryResponse paymentSummary,
+            ReservationGuestResponse guest,
+            List<ReservationStatusHistory> history
+    ) {
+        return MyReservationDetailResponse.builder()
+                .bookingReference(reservation.getBookingReference())
+                .status(reservation.getStatus())
+                .source(reservation.getSource())
+                .roomType(roomMapper.toResponse(reservation.getRoomType()))
+                .guest(guest)
+                .checkInDate(reservation.getCheckInDate())
+                .checkOutDate(reservation.getCheckOutDate())
+                .adults(reservation.getAdults())
+                .children(reservation.getChildren())
+                .guestCount(reservation.getGuestCount())
+                .roomQuantity(reservation.getRoomQuantity())
+                .specialRequests(reservation.getSpecialRequests())
+                .roomPreferences(reservation.getRoomPreferences())
+                .price(toPriceBreakdown(reservation))
+                .paymentSummary(paymentSummary)
+                .pendingExpiresAt(reservation.getPendingExpiresAt())
+                .createdAt(reservation.getCreatedAt())
+                .updatedAt(reservation.getUpdatedAt())
+                .timeline(history.stream().map(this::toTimelineResponse).toList())
                 .build();
     }
 }

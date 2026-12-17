@@ -3,7 +3,10 @@ package com.hotel.hotel_reservation_system.repository;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import jakarta.persistence.LockModeType;
+
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -75,4 +78,35 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
             @Param("checkOutDate") LocalDate checkOutDate,
             @Param("now") LocalDateTime now
     );
+    @EntityGraph(attributePaths = {"roomType"})
+    Page<Reservation> findByCustomerIdOrderByCreatedAtDesc(Long customerId, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"roomType"})
+    Page<Reservation> findByCustomerIdAndStatusOrderByCreatedAtDesc(Long customerId, ReservationStatus status, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Reservation r where r.bookingReference = :bookingReference and r.customer.id = :customerId")
+    Optional<Reservation> findByBookingReferenceAndCustomerIdForUpdate(@Param("bookingReference") String bookingReference, @Param("customerId") Long customerId);
+    @Query("""
+        select coalesce(sum(r.roomQuantity), 0L)
+        from Reservation r
+        where r.roomType.id = :roomTypeId
+          and r.id <> :excludeReservationId
+          and r.status in :blockingStatuses
+          and (
+                r.status <> com.hotel.hotel_reservation_system.enums.ReservationStatus.PENDING
+                or r.pendingExpiresAt > :now
+          )
+          and r.checkInDate < :checkOutDate
+          and r.checkOutDate > :checkInDate
+        """)
+Long sumBlockingRoomQuantityExcludingReservation(
+        @Param("roomTypeId") Long roomTypeId,
+        @Param("excludeReservationId") Long excludeReservationId,
+        @Param("blockingStatuses") Collection<ReservationStatus> blockingStatuses,
+        @Param("checkInDate") LocalDate checkInDate,
+        @Param("checkOutDate") LocalDate checkOutDate,
+        @Param("now") LocalDateTime now
+);
+
 }

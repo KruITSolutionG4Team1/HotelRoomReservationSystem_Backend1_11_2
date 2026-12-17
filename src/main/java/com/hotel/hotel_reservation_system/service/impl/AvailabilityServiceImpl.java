@@ -5,8 +5,6 @@ import com.hotel.hotel_reservation_system.dto.response.availability.Availability
 import com.hotel.hotel_reservation_system.dto.response.availability.AvailabilitySearchResponse;
 import com.hotel.hotel_reservation_system.dto.response.availability.AvailableRoomTypeResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdownResponse;
-import com.hotel.hotel_reservation_system.enums.ReservationStatus;
-import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.exception.ResourceNotFoundException;
 import com.hotel.hotel_reservation_system.mapper.AvailabilityMapper;
 import com.hotel.hotel_reservation_system.model.Facility;
@@ -26,8 +24,6 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -93,7 +89,7 @@ public class AvailabilityServiceImpl implements AvailabilityService {
 
         long eligibleRooms = roomRepository.countEligibleRooms(
                 roomType.getId(),
-                blockedRoomStatuses(checkInDate)
+                BookingPolicyService.blockingRoomStatuses(checkInDate)
         );
         long blockingRoomQuantity = blockingRoomQuantity(roomType.getId(), checkInDate, checkOutDate);
         long availableRooms = Math.max(0L, eligibleRooms - blockingRoomQuantity);
@@ -116,7 +112,7 @@ public class AvailabilityServiceImpl implements AvailabilityService {
     ) {
         long eligibleRooms = roomRepository.countEligibleRooms(
                 roomType.getId(),
-                blockedRoomStatuses(checkInDate)
+                BookingPolicyService.blockingRoomStatuses(checkInDate)
         );
         long blockingRoomQuantity = blockingRoomQuantity(roomType.getId(), checkInDate, checkOutDate);
         long availableRooms = Math.max(0L, eligibleRooms - blockingRoomQuantity);
@@ -142,30 +138,11 @@ public class AvailabilityServiceImpl implements AvailabilityService {
     private long blockingRoomQuantity(Long roomTypeId, LocalDate checkInDate, LocalDate checkOutDate) {
         Long blocked = reservationRepository.sumBlockingRoomQuantity(
                 roomTypeId,
-                blockingReservationStatuses(),
+                BookingPolicyService.blockingReservationStatuses(),
                 checkInDate,
                 checkOutDate,
                 LocalDateTime.now(ZoneOffset.UTC)
         );
         return blocked == null ? 0L : blocked;
-    }
-
-    private List<RoomStatus> blockedRoomStatuses(LocalDate checkInDate) {
-        List<RoomStatus> statuses = new ArrayList<>(
-                Arrays.stream(RoomStatus.values())
-                        .filter(RoomStatus::blocksAvailability)
-                        .toList()
-        );
-        if (!checkInDate.isAfter(LocalDate.now(ZoneOffset.UTC))) {
-            statuses.add(RoomStatus.DIRTY);
-            statuses.add(RoomStatus.CLEANING);
-        }
-        return statuses;
-    }
-
-    private List<ReservationStatus> blockingReservationStatuses() {
-        return Arrays.stream(ReservationStatus.values())
-                .filter(ReservationStatus::blocksInventory)
-                .toList();
     }
 }
