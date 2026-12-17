@@ -9,6 +9,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDe
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
@@ -37,6 +38,7 @@ import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AvailabilityService;
 import com.hotel.hotel_reservation_system.service.BookingPolicyService;
 import com.hotel.hotel_reservation_system.service.ReservationPricingService;
+import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.ReservationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -70,6 +72,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final BookingPolicyService bookingPolicyService;
     private final ReservationPricingService reservationPricingService;
     private final AvailabilityService availabilityService;
+    private final NotificationService notificationService;
     private final ReservationOperationsProperties operationsProperties;
     private final ReservationMapper reservationMapper;
 
@@ -156,6 +159,8 @@ public class ReservationServiceImpl implements ReservationService {
                 requireUser(principal.getId()),
                 "Reservation confirmed"
         );
+        notifyCustomer(reservation, NotificationType.RESERVATION, "Reservation confirmed",
+                "Reservation " + reservation.getBookingReference() + " is confirmed.");
         return toDetailResponse(reservation);
     }
 
@@ -177,6 +182,8 @@ public class ReservationServiceImpl implements ReservationService {
                 requireUser(principal.getId()),
                 "Reservation canceled"
         );
+        notifyCustomer(reservation, NotificationType.RESERVATION, "Reservation canceled",
+                "Reservation " + reservation.getBookingReference() + " was canceled.");
         return toDetailResponse(reservation);
     }
 
@@ -208,6 +215,8 @@ public class ReservationServiceImpl implements ReservationService {
                 requireUser(principal.getId()),
                 "Guest checked in"
         );
+        notifyCustomer(reservation, NotificationType.CHECK_IN, "Reservation checked in",
+                "Reservation " + reservation.getBookingReference() + " is checked in.");
         return toDetailResponse(reservation);
     }
 
@@ -292,6 +301,8 @@ public class ReservationServiceImpl implements ReservationService {
         Reservation saved = saveReservation(reservation, customer, idempotencyKey);
         savePrimaryGuest(saved, guestRequest);
         saveStatusHistory(saved, null, saved.getStatus(), customer, "Reservation created");
+        notifyCustomer(saved, NotificationType.RESERVATION, "Reservation created",
+                "Reservation " + saved.getBookingReference() + " was created.");
         return reservationMapper.toResponse(saved);
     }
 
@@ -326,6 +337,20 @@ public class ReservationServiceImpl implements ReservationService {
         reservationGuest.setGuest(savedGuest);
         reservationGuest.setIsPrimary(true);
         reservationGuestRepository.save(reservationGuest);
+    }
+
+    private void notifyCustomer(Reservation reservation, NotificationType type, String title, String message) {
+        if (reservation.getCustomer() == null || reservation.getCustomer().getId() == null) {
+            return;
+        }
+        notificationService.notifyUser(
+                reservation.getCustomer().getId(),
+                type,
+                title,
+                message,
+                "RESERVATION",
+                reservation.getId()
+        );
     }
 
     private void applyTransition(

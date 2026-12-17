@@ -73,6 +73,8 @@ class ReservationServiceImplTest {
     @Mock
     private AvailabilityService availabilityService;
     @Mock
+    private NotificationService notificationService;
+    @Mock
     private ReservationOperationsProperties operationsProperties;
     @Mock
     private ReservationMapper reservationMapper;
