@@ -5,9 +5,13 @@ import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AuthService;
+import com.hotel.hotel_reservation_system.service.CustomerReservationService;
 import com.hotel.hotel_reservation_system.service.FacilityService;
+import com.hotel.hotel_reservation_system.service.NotificationService;
+import com.hotel.hotel_reservation_system.service.ReviewService;
 import com.hotel.hotel_reservation_system.service.RoomService;
 import com.hotel.hotel_reservation_system.service.RoomTypeService;
+import com.hotel.hotel_reservation_system.service.ServiceRequestService;
 import com.hotel.hotel_reservation_system.service.UserService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,6 +42,14 @@ class SecurityIntegrationTest {
     private RoomTypeService roomTypeService;
     @MockitoBean
     private FacilityService facilityService;
+    @MockitoBean
+    private CustomerReservationService customerReservationService;
+    @MockitoBean
+    private ServiceRequestService serviceRequestService;
+    @MockitoBean
+    private ReviewService reviewService;
+    @MockitoBean
+    private NotificationService notificationService;
 
     @Test
     void meRequiresAuthentication() throws Exception {
@@ -129,6 +141,31 @@ class SecurityIntegrationTest {
                 .andExpect(status().isCreated());
     }
 
+    @Test
+    void customerProfileRejectsAnonymous() throws Exception {
+        mockMvc.perform(get("/api/v1/me/profile"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void customerReservationsRejectsStaffRole() throws Exception {
+        mockMvc.perform(get("/api/v1/me/reservations")
+                        .with(user(principal(UserRole.STAFF, StaffDuty.FRONT_DESK))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void publicReviewsAllowAnonymous() throws Exception {
+        mockMvc.perform(get("/api/v1/reviews/public"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void notificationsRejectAnonymous() throws Exception {
+        mockMvc.perform(get("/api/v1/notifications"))
+                .andExpect(status().isUnauthorized());
+    }
+
     private CustomUserDetails principal(UserRole role) {
         return principal(role, null);
     }
@@ -156,5 +193,25 @@ class SecurityIntegrationTest {
         return """
                 {"roomTypeId":1,"roomNumber":"101"}
                 """;
+    }
+
+    @Test
+    void staffServiceRequestsRejectCustomer() throws Exception {
+        mockMvc.perform(get("/api/v1/staff/service-requests")
+                        .with(user(principal(UserRole.CUSTOMER))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void staffServiceRequestsAllowFrontDesk() throws Exception {
+        mockMvc.perform(get("/api/v1/staff/service-requests")
+                        .with(user(principal(UserRole.STAFF, StaffDuty.FRONT_DESK))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void staffServiceRequestStartRejectsAnonymous() throws Exception {
+        mockMvc.perform(post("/api/v1/staff/service-requests/1/start"))
+                .andExpect(status().isUnauthorized());
     }
 }

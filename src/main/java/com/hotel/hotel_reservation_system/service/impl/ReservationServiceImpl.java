@@ -222,6 +222,50 @@ public class ReservationServiceImpl implements ReservationService {
 
     @Override
     @Transactional
+    public ReservationDetailResponse checkOut(String bookingReference) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        if (reservation.getStatus() != ReservationStatus.CHECKED_IN) {
+            throw new ConflictException("Only checked-in reservations can be checked out");
+        }
+
+        applyTransition(
+                reservation,
+                ReservationStatus.CHECKED_OUT,
+                requireUser(principal.getId()),
+                "Guest checked out"
+        );
+        notifyCustomer(reservation, NotificationType.CHECK_OUT, "Reservation checked out",
+                "Reservation " + reservation.getBookingReference() + " is checked out.");
+        return toDetailResponse(reservation);
+    }
+
+    @Override
+    @Transactional
+    public ReservationDetailResponse complete(String bookingReference) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        if (reservation.getStatus() != ReservationStatus.CHECKED_OUT) {
+            throw new ConflictException("Only checked-out reservations can be completed");
+        }
+
+        applyTransition(
+                reservation,
+                ReservationStatus.COMPLETED,
+                requireUser(principal.getId()),
+                "Reservation completed"
+        );
+        notifyCustomer(reservation, NotificationType.SYSTEM, "Reservation completed",
+                "Reservation " + reservation.getBookingReference() + " is completed. Thank you for staying with us.");
+        return toDetailResponse(reservation);
+    }
+
+    @Override
+    @Transactional
     public void expirePendingReservations() {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         List<Long> reservationIds = reservationRepository.findExpirableReservationIds(
