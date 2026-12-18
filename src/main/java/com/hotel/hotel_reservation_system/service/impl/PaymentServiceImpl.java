@@ -1,8 +1,369 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
+import com.hotel.hotel_reservation_system.config.PaymentProperties;
+import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentIntentRequest;
+import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentRequest;
+import com.hotel.hotel_reservation_system.dto.request.payment.SettlementRequest;
+import com.hotel.hotel_reservation_system.dto.request.payment.UpdatePaymentStatusRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.PaymentIntentResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.PaymentResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
+import com.hotel.hotel_reservation_system.enums.NotificationType;
+import com.hotel.hotel_reservation_system.enums.PaymentMethod;
+import com.hotel.hotel_reservation_system.enums.PaymentStatus;
+import com.hotel.hotel_reservation_system.enums.PaymentType;
+import com.hotel.hotel_reservation_system.enums.ReservationStatus;
+import com.hotel.hotel_reservation_system.exception.BadRequestException;
+import com.hotel.hotel_reservation_system.exception.ConflictException;
+import com.hotel.hotel_reservation_system.exception.ResourceNotFoundException;
+import com.hotel.hotel_reservation_system.mapper.PaymentMapper;
+import com.hotel.hotel_reservation_system.model.Payment;
+import com.hotel.hotel_reservation_system.model.Reservation;
+import com.hotel.hotel_reservation_system.model.User;
+import com.hotel.hotel_reservation_system.repository.PaymentRepository;
+import com.hotel.hotel_reservation_system.repository.ReservationRepository;
+import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import com.hotel.hotel_reservation_system.service.NotificationService;
+import com.hotel.hotel_reservation_system.service.PaymentAccessService;
+import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
 import com.hotel.hotel_reservation_system.service.PaymentService;
+import com.hotel.hotel_reservation_system.service.PaymentSimulationService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.Year;
+import java.time.ZoneOffset;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class PaymentServiceImpl implements PaymentService {
+
+    private static final Set<ReservationStatus> PAYABLE_STATUSES = EnumSet.of(
+            ReservationStatus.PENDING,
+            ReservationStatus.CONFIRMED,
+            ReservationStatus.CHECKED_IN
+    );
+
+    private final PaymentRepository paymentRepository;
+    private final ReservationRepository reservationRepository;
+    private final PaymentAccessService access;
+    private final PaymentLedgerService ledger;
+    private final PaymentSimulationService simulationService;
+    private final NotificationService notificationService;
+    private final PaymentMapper paymentMapper;
+    private final PaymentProperties properties;
+
+    @Override
+    @Transactional
+    public PaymentResponse recordPayment(CreatePaymentRequest request) {
+        CustomUserDetails principal = access.requirePrincipal();
+        access.requireOperationalStaff(principal);
+
+        Reservation reservation = findReservationForUpdate(request.getBookingReference());
+        validateReservationForPayment(reservation);
+
+        BigDecimal amount = normalize(request.getAmount());
+        validateAmount(reservation, amount);
+        validateRecordedMethod(request.getPaymentMethod(), request.getTransactionReference());
+
+        String idempotencyKey = trimToNull(request.getIdempotencyKey());
+        if (idempotencyKey != null) {
+            Payment existing = paymentRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
+            if (existing != null) {
+                validateSameIntent(
+                        existing,
+                        reservation,
+                        amount,
+                        request.getPaymentMethod(),
+                        request.getPaymentType()
+                );
+                return toResponse(existing);
+            }
+        }
+
+        User recorder = access.requireUser(principal);
+        Payment payment = paymentMapper.toEntity(request, reservation, recorder);
+        markSuccessful(payment, recorder);
+        Payment saved = paymentRepository.saveAndFlush(payment);
+        notifyCustomer(reservation, saved, "Payment received");
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public PaymentIntentResponse initiateSimulatedPayment(CreatePaymentIntentRequest request) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Reservation reservation = findReservationForUpdate(request.getBookingReference());
+        access.requireCanPay(reservation, principal);
+        validateReservationForPayment(reservation);
+
+        BigDecimal amount = normalize(request.getAmount());
+        validateAmount(reservation, amount);
+
+        String idempotencyKey = trimToNull(request.getIdempotencyKey());
+        if (idempotencyKey != null) {
+            Payment existing = paymentRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
+            if (existing != null) {
+                validateSameIntent(
+                        existing,
+                        reservation,
+                        amount,
+                        PaymentMethod.SIMULATED_ONLINE,
+                        request.getPaymentType()
+                );
+                if (existing.getPaymentStatus() != PaymentStatus.PENDING) {
+                    throw new ConflictException("Idempotency key was already used for a settled payment");
+                }
+                return paymentMapper.toIntentResponse(existing);
+            }
+        }
+
+        User payer = access.requireUser(principal);
+        Payment payment = paymentMapper.toSimulationEntity(
+                request,
+                reservation,
+                payer,
+                generateSimulationReference()
+        );
+        return paymentMapper.toIntentResponse(paymentRepository.saveAndFlush(payment));
+    }
+
+    @Override
+    @Transactional
+    public PaymentResponse settleSimulatedPayment(Long paymentId, SettlementRequest request) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Payment requestedPayment = findPayment(paymentId);
+        Reservation reservation = findReservationForUpdate(requestedPayment.getReservation().getBookingReference());
+        Payment payment = findPaymentForUpdate(paymentId);
+        if (!Objects.equals(payment.getReservation().getId(), reservation.getId())) {
+            throw new ConflictException("Payment reservation changed during settlement");
+        }
+        access.requireCanPay(reservation, principal);
+
+        if (payment.getPaymentMethod() != PaymentMethod.SIMULATED_ONLINE) {
+            throw new BadRequestException("This payment is not a simulated online payment");
+        }
+        if (payment.getPaymentStatus() != PaymentStatus.PENDING) {
+            throw new ConflictException("Simulated payment has already been settled");
+        }
+        if (!Objects.equals(request.getSimulationReference(), payment.getTransactionReference())) {
+            throw new BadRequestException("Simulation reference does not match this payment intent");
+        }
+
+        validateReservationForPayment(reservation);
+        if (payment.getAmount().compareTo(ledger.getBalance(reservation).getOutstandingBalance()) > 0) {
+            throw new ConflictException("Outstanding balance changed; create a new simulated payment intent");
+        }
+
+        PaymentSimulationService.SimulatedPaymentResult result = simulationService.authorize(
+                payment.getTransactionReference(),
+                payment.getAmount(),
+                payment.getCurrency()
+        );
+        if (!result.approved()) {
+            payment.setPaymentStatus(PaymentStatus.FAILED);
+            return toResponse(paymentRepository.saveAndFlush(payment));
+        }
+
+        markSuccessful(payment, null);
+        Payment saved = paymentRepository.saveAndFlush(payment);
+        notifyCustomer(reservation, saved, "Simulated payment received");
+        return toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public PaymentResponse updateStatus(Long paymentId, UpdatePaymentStatusRequest request) {
+        CustomUserDetails principal = access.requirePrincipal();
+        access.requireOperationalStaff(principal);
+
+        Payment payment = findPaymentForUpdate(paymentId);
+        PaymentStatus target = request.getStatus();
+        if (target == PaymentStatus.SUCCESSFUL) {
+            throw new BadRequestException("Payments cannot be marked successful manually; record or settle a payment instead");
+        }
+        if (!payment.getPaymentStatus().canTransitionTo(target)) {
+            throw new ConflictException("Invalid payment status transition: "
+                    + payment.getPaymentStatus() + " -> " + target);
+        }
+
+        payment.setPaymentStatus(target);
+        if (target == PaymentStatus.FAILED || target == PaymentStatus.CANCELED || target == PaymentStatus.REVERSED) {
+            payment.setVerifiedBy(access.requireUser(principal));
+        }
+        return toResponse(paymentRepository.saveAndFlush(payment));
+    }
+
+    @Override
+    public PaymentResponse getById(Long paymentId) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Payment payment = findPayment(paymentId);
+        access.requireCanView(payment.getReservation(), principal);
+        return toResponse(payment);
+    }
+
+    @Override
+    public List<PaymentResponse> getByReservation(String bookingReference) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Reservation reservation = findReservation(bookingReference);
+        access.requireCanView(reservation, principal);
+        return paymentRepository.findByReservationIdOrderByCreatedAtDesc(reservation.getId())
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Override
+    public PageResponse<PaymentResponse> getHistory(String bookingReference, Pageable pageable) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Page<Payment> page;
+        if (StringUtils.hasText(bookingReference)) {
+            Reservation reservation = findReservation(bookingReference);
+            access.requireCanView(reservation, principal);
+            page = paymentRepository.findByReservationIdOrderByCreatedAtDesc(reservation.getId(), pageable);
+        } else if (access.isCustomer(principal)) {
+            page = paymentRepository.findByReservationCustomerIdOrderByCreatedAtDesc(principal.getId(), pageable);
+        } else {
+            access.requireOperationalStaff(principal);
+            page = paymentRepository.findAll(pageable);
+        }
+        return PageResponse.from(page, this::toResponse);
+    }
+
+    @Override
+    public ReservationBalanceResponse getBalance(String bookingReference) {
+        CustomUserDetails principal = access.requirePrincipal();
+        Reservation reservation = findReservation(bookingReference);
+        access.requireCanView(reservation, principal);
+        return ledger.getBalance(reservation);
+    }
+
+    private void validateReservationForPayment(Reservation reservation) {
+        ReservationStatus status = reservation.getStatus();
+        if (!PAYABLE_STATUSES.contains(status)) {
+            throw new ConflictException("Payment cannot be recorded for a reservation in status " + status);
+        }
+        if (status == ReservationStatus.PENDING
+                && reservation.getPendingExpiresAt() != null
+                && !reservation.getPendingExpiresAt().isAfter(LocalDateTime.now(ZoneOffset.UTC))) {
+            throw new ConflictException("Pending reservation has expired");
+        }
+    }
+
+    private void validateAmount(Reservation reservation, BigDecimal amount) {
+        if (amount.compareTo(properties.getMaxPaymentAmount()) > 0) {
+            throw new BadRequestException("Payment amount exceeds the configured maximum");
+        }
+        BigDecimal outstanding = ledger.getBalance(reservation).getOutstandingBalance();
+        if (amount.compareTo(outstanding) > 0) {
+            throw new BadRequestException("Amount exceeds outstanding balance " + outstanding);
+        }
+    }
+
+    private void validateRecordedMethod(PaymentMethod method, String transactionReference) {
+        if (method == PaymentMethod.SIMULATED_ONLINE) {
+            throw new BadRequestException("Use the simulated payment workflow for SIMULATED_ONLINE");
+        }
+        if (method == PaymentMethod.KHQR) {
+            throw new BadRequestException("KHQR is reserved for future integration");
+        }
+        if (method == PaymentMethod.BANK_TRANSFER && !StringUtils.hasText(transactionReference)) {
+            throw new BadRequestException("Bank transfer requires a transaction reference");
+        }
+    }
+
+    private void validateSameIntent(
+            Payment existing,
+            Reservation reservation,
+            BigDecimal amount,
+            PaymentMethod method,
+            PaymentType paymentType
+    ) {
+        if (!Objects.equals(existing.getReservation().getId(), reservation.getId())
+                || existing.getAmount().compareTo(amount) != 0
+                || existing.getPaymentMethod() != method
+                || existing.getPaymentType() != paymentType) {
+            throw new ConflictException("Idempotency key was used for a different payment");
+        }
+    }
+
+    private void markSuccessful(Payment payment, User verifier) {
+        payment.setPaymentStatus(PaymentStatus.SUCCESSFUL);
+        payment.setPaidAt(LocalDateTime.now(ZoneOffset.UTC));
+        payment.setReceiptNumber(generateReceiptNumber());
+        payment.setVerifiedBy(verifier);
+    }
+
+    private String generateReceiptNumber() {
+        String reference;
+        do {
+            reference = properties.getReceiptPrefix() + "-" + Year.now(ZoneOffset.UTC).getValue() + "-"
+                    + UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        } while (paymentRepository.existsByReceiptNumber(reference));
+        return reference;
+    }
+
+    private String generateSimulationReference() {
+        return properties.getSimulationReferencePrefix() + "-"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 16).toUpperCase(Locale.ROOT);
+    }
+
+    private void notifyCustomer(Reservation reservation, Payment payment, String title) {
+        notificationService.notifyUser(
+                reservation.getCustomer().getId(),
+                NotificationType.PAYMENT,
+                title,
+                "Payment " + payment.getAmount() + " " + payment.getCurrency()
+                        + " was recorded for reservation " + reservation.getBookingReference() + ".",
+                "PAYMENT",
+                payment.getId()
+        );
+    }
+
+    private PaymentResponse toResponse(Payment payment) {
+        return paymentMapper.toResponse(payment, ledger.refundedAmount(payment.getId()));
+    }
+
+    private Reservation findReservation(String bookingReference) {
+        return reservationRepository.findByBookingReference(bookingReference)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    }
+
+    private Reservation findReservationForUpdate(String bookingReference) {
+        return reservationRepository.findByBookingReferenceForUpdate(bookingReference)
+                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    }
+
+    private Payment findPayment(Long paymentId) {
+        return paymentRepository.findById(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
+    }
+
+    private Payment findPaymentForUpdate(Long paymentId) {
+        return paymentRepository.findByIdForUpdate(paymentId)
+                .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
+    }
+
+    private BigDecimal normalize(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private String trimToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
 }

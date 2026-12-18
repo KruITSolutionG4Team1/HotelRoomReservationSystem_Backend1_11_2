@@ -43,6 +43,10 @@ public class Payment extends AuditableEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
+
     // RESERVATION RELATIONSHIP
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "reservation_id", nullable = false)
@@ -84,6 +88,9 @@ public class Payment extends AuditableEntity {
         scale = 2
     )
     private BigDecimal amount;
+
+    @Column(name = "currency", nullable = false, length = 3)
+    private String currency = "USD";
 
     // TRANSACTION INFORMATION
     @Column(name = "transaction_reference", length = 255)

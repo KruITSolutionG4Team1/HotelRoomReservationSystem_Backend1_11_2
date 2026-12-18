@@ -5,5 +5,16 @@ public enum RefundStatus {
     APPROVED,
     REJECTED,
     PROCESSED,
-    FAILED
+    FAILED;
+
+    public boolean canTransitionTo(RefundStatus target) {
+        if (target == null || target == this) {
+            return false;
+        }
+        return switch (this) {
+            case PENDING -> target == APPROVED || target == REJECTED;
+            case APPROVED -> target == PROCESSED || target == FAILED;
+            default -> false;
+        };
+    }
 }

@@ -1,59 +1,76 @@
-# Agent Notes — Availability & Reservation (Issue #5 P0)
+# Agent Notes — Payments, Receipts & Refunds (Issue #6)
 
 ## Current State
 - Repo: `KruITSolutionG4Team1/HotelRoomReservationSystem_Backend1_11_2` (`/Users/cherry/Desktop/hotel_reservation_system`)
-- `origin/dev` contains merged P0 work: `f860ae6` (`Merge feat/reservation-lifecycle-hardening into dev`).
-- Current local branch: `feat/reservation-lifecycle-hardening` (clean, tracks origin). Start new work from updated `dev`.
-- No uncommitted P0 code; smoke/load temp DB records were cleaned.
+- `origin/dev` / local `dev`: `1362eac` (`Merge pull request #13 from KruITSolutionG4Team1/feat/reservation-lifecycle-be08`).
+- Current local branch: `feat/payment-receipt-refund-issue-6`; HEAD commit `c3755d6` (`docs: move agent notes to issue #6 branch`).
+- Branch is local-only; issue #6 implementation is still uncommitted in the working tree.
+- Issue #6 acceptance criteria are checked and the API contract was added to the GitHub issue.
+- No real payment gateway/Bakong integration. `KHQR` is retained for future integration only.
 
 ## Delivered Scope
-- Availability search + room-type availability APIs.
-- Reservation quote (backend-priced), create, detail, confirm, cancel, check-in APIs.
-- PENDING hold + scheduled expiry job + reservation status history/timeline.
-- Config-driven pricing/limits/hold settings and room-rate overrides.
-- Validation, ownership/role checks, and same-day housekeeping availability/check-in guard.
-- DB migrations `V4__reservation_availability_fields.sql`, `V5__room_rate_overrides.sql`.
+- Payment APIs: record CASH/BANK_TRANSFER, simulated initiate/settle, status workflow, detail/list/history, reservation balance.
+- Payment methods: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`; `KHQR` enum/migration kept but rejected by the recording endpoint.
+- Receipt APIs: JSON receipt by payment id or receipt number; PDF receipt by payment id or receipt number.
+- PDF receipts: structured hotel header, billing/reservation section, paid amount/status panel, details table, hotel contact, simulated notice, footer, safe `attachment` filename, `Cache-Control: no-store`.
+- Refund APIs: submit request, detail/history, approve, reject, process.
+- Backend validation: reservation exists/payable, amount <= outstanding balance, max payment amount, duplicate keys, eligible refund amount, status transitions, role/ownership checks.
+- Concurrency/idempotency hardening: reservation row lock before simulated settlement/intent, payment row lock, mandatory UUID idempotency/request keys.
+- Simulated payment config: APPROVE/DECLINE mode and optional artificial delay.
+- DB migration `V6__payment_receipt_refund.sql`.
 
 ## Key Endpoints / Rules
-- `GET /api/v1/availability/search` (public): `checkInDate`, `checkOutDate`, `adults`, `children`, `roomQuantity`, optional `roomTypeId/category/facilityIds`.
-- `GET /api/v1/availability/room-types/{roomTypeId}` (public): `checkInDate`, `checkOutDate`.
-- `POST /api/v1/reservations/quote` (public): priced by backend only.
-- `POST /api/v1/reservations` (auth CUSTOMER/ADMIN/SUPER_ADMIN/FRONT_DESK flow as coded): requires guest, supports UUID `idempotencyKey`; rechecks availability in transaction/lock.
-- `GET /api/v1/reservations/{bookingReference}`: owner/admin/super-admin, or staff FRONT_DESK/HOUSEKEEPING.
-- `POST /api/v1/reservations/{bookingReference}/confirm|check-in`: ADMIN/SUPER_ADMIN or STAFF `DUTY_FRONT_DESK`.
-- `POST /api/v1/reservations/{bookingReference}/cancel`: owner or operational staff.
-- Inventory rule: `[check_in_date, check_out_date)`; blocking statuses `PENDING` (not expired), `CONFIRMED`, `CHECKED_IN`; excludes inactive/maintenance rooms; same-day blocks `DIRTY`/`CLEANING`.
-- Pricing is backend-calculated (base rate/overrides, nights, rooms, fees/discount/tax, currency). Frontend totals are not trusted.
+- Base path: `/api/v1`.
+- `POST /payments`: ADMIN/SUPER_ADMIN or STAFF `DUTY_FRONT_DESK`; requires `idempotencyKey`; CASH/BANK_TRANSFER only; BANK_TRANSFER requires `transactionReference`.
+- `POST /payments/simulated/initiate`: authenticated customer for own reservation or operational staff; requires `idempotencyKey`; returns PENDING intent + `simulationReference`.
+- `POST /payments/simulated/{paymentId}/settle`: body `{ "simulationReference": "..." }`; backend decides approve/decline; marks SUCCESSFUL or FAILED.
+- `POST /payments/{paymentId}/status`: operational staff only; cannot manually set `SUCCESSFUL`.
+- `GET /payments/{paymentId}`, `GET /payments`, `GET /payments/reservations/{bookingReference}`, `GET /payments/reservations/{bookingReference}/balance`.
+- `GET /payments/{paymentId}/receipt`, `GET /payments/{paymentId}/receipt/pdf`, `GET /receipts/{receiptNumber}`, `GET /receipts/{receiptNumber}/pdf`.
+- `POST /refunds`: owner/admin/super-admin; requires `requestKey`; amount cannot exceed eligible paid amount.
+- `POST /refunds/{refundId}/approve|reject|process`: ADMIN/SUPER_ADMIN only.
+- Receipts are available only after collected payments with a generated receipt number.
+- `SUCCESSFUL` is the internal PAID state. Do not rename it without coordinated frontend/backend migration.
+- No real card details are collected or stored.
 
 ## Important Config / Decisions
-- `app.reservation.*` in `application.properties` (env-backed): tax `0.10`, currency `USD`, service fee `0.00`, discount `0.00`, max nights `30`, adults `12`, children `10`, guests `12`, rooms `5`, hold `15` min, expiry delay `60000` ms, batch `200`.
-- Keep `CANCELED` spelling (matches code + V4/V5). `CHECKED_OUT/COMPLETED` exist in enum but no full flow endpoint yet (future BE-08/09).
-- Search/quote currently public by design; add gateway/rate limiting before prod exposure.
-- SpringDoc enabled; `spring.jpa.open-in-view=false` unchanged.
+- `app.payment.receipt-prefix=RCPT`, `refund-reference-prefix=RFND`, `simulation-reference-prefix=SIM`, `max-payment-amount=1000000.00`.
+- `app.payment.simulation-mode=${APP_PAYMENT_SIMULATION_MODE:APPROVE}`.
+- `app.payment.simulation-delay-ms=${APP_PAYMENT_SIMULATION_DELAY_MS:0}`.
+- Main config uses `spring.jpa.hibernate.ddl-auto=validate`; V6 migration must match entities.
+- Test config uses H2 with Flyway disabled; migration test uses Testcontainers and is skipped without Docker.
+- Balance formula: `totalAmount - collected payments + processed refunds`.
+- Eligible refund subtracts PENDING/APPROVED/PROCESSED refunds for the payment.
+- PDF is generated without a new dependency using a minimal raw PDF writer; no remote logo/image fetching.
 
 ## Key Files
-- Controllers: `src/main/java/com/hotel/hotel_reservation_system/controller/AvailabilityController.java`, `.../controller/ReservationController.java`
-- Services: `.../service/impl/AvailabilityServiceImpl.java`, `.../service/impl/ReservationServiceImpl.java`, `.../service/impl/ReservationPricingServiceImpl.java`, `.../service/impl/BookingPolicyServiceImpl.java`
-- Config: `.../config/ReservationPricingProperties.java`, `ReservationBookingProperties.java`, `ReservationOperationsProperties.java`
-- Data/model: `.../model/Reservation.java`, `RoomRateOverride.java`, `.../repository/ReservationRepository.java`, `RoomRateOverrideRepository.java`, `ReservationStatusHistoryRepository.java`
-- Scheduler: `.../scheduler/ReservationExpiryScheduler.java`
-- Migrations: `src/main/resources/db/migration/V4__reservation_availability_fields.sql`, `V5__room_rate_overrides.sql`
-- Tests: `src/test/java/com/hotel/hotel_reservation_system/service/ReservationRulesIntegrationTest.java`, `ReservationServiceImplTest.java`, `AvailabilityServiceImplTest.java`, controller tests, `DatabaseMigrationTest.java`
+- Controllers: `src/main/java/com/hotel/hotel_reservation_system/controller/PaymentController.java`, `.../controller/RefundController.java`, `.../controller/ReceiptController.java`
+- Services: `.../service/impl/PaymentServiceImpl.java`, `.../service/impl/RefundServiceImpl.java`, `.../service/impl/ReceiptServiceImpl.java`, `.../service/impl/SimulatedPaymentServiceImpl.java`, `.../service/ReceiptPdfGenerator.java`
+- Support services: `.../service/PaymentAccessService.java`, `.../service/PaymentLedgerService.java`, `.../service/PaymentSimulationService.java`, `.../service/ReceiptService.java`
+- Config/enums: `.../config/PaymentProperties.java`, `.../enums/SimulationMode.java`, `PaymentMethod.java`, `PaymentStatus.java`, `RefundStatus.java`
+- DTOs: `.../dto/request/payment/*`, `.../dto/request/refund/*`, `.../dto/response/payment/*`, `.../dto/response/refund/*`
+- Data/model: `.../model/Payment.java`, `.../model/Refund.java`, `.../repository/PaymentRepository.java`, `.../repository/RefundRepository.java`
+- Migration: `src/main/resources/db/migration/V6__payment_receipt_refund.sql`
+- Tests: `src/test/java/com/hotel/hotel_reservation_system/controller/PaymentApiContractIntegrationTest.java`, `PaymentControllerTest.java`, `RefundControllerTest.java`, `ReceiptControllerTest.java`, `SecurityIntegrationTest.java`
+- Tests: `src/test/java/com/hotel/hotel_reservation_system/service/PaymentFlowIntegrationTest.java`, `PaymentServiceImplTest.java`, `RefundServiceImplTest.java`, `SimulatedPaymentServiceImplTest.java`, `ReceiptPdfGeneratorTest.java`
+- Tests: `src/test/java/com/hotel/hotel_reservation_system/enums/PaymentStatusFlowTest.java`, `DatabaseMigrationTest.java`
 
 ## Verification (passed)
-- `./mvnw -o -q clean test` → 106 tests, 0 failures, 0 errors.
-- Runtime smoke (`/tmp/opencode api_smoke.py` equivalent) and load/concurrency script passed; smoke/load data cleaned.
+- `./mvnw -o -q -DskipTests test-compile` passed.
+- `./mvnw -o -q clean test` → 189 tests, 0 failures, 0 errors.
+- `git diff --check` clean.
+- HTTP contract/E2E tests send raw JSON + Bearer JWTs covering auth, ownership, idempotency, simulated settlement, receipts/PDF downloads, and refund workflow.
+- Issue #6 GitHub body: 11/11 acceptance criteria checked and API contract documented.
 
-## Branches Pushed
-- `origin/dev` (merged P0)
-- `origin/feat/availability-pricing-foundation`
-- `origin/feat/reservation-api`
-- `origin/feat/reservation-lifecycle-hardening`
-- `origin/backup/availability-reservation-p0`
+## Branches
+- `origin/dev` / `dev`: present locally at `1362eac`.
+- `feat/payment-receipt-refund-issue-6`: local branch at `c3755d6`, not pushed.
+- Issue #6 code/test/migration changes are uncommitted and must be committed before a PR to `dev`.
 
-## Pending Before Production
-- Confirm real prod `app.reservation.*` values (tax/currency/fees/discount/hold/limits).
-- Apply V4/V5 migrations on staging/backup first, then prod; verify schema/app health.
-- Confirm public search/quote policy + gateway rate limiting.
-- Confirm FE contract field names (`checkOutDate`, `roomQuantity`, UUID `idempotencyKey`) and status naming with BE/FE.
-- Optional cleanup: remove unused duplicate DTOs under `dto/request/availability` in a small follow-up PR.
+## Pending Before Merge / Production
+- Commit, push, and open PR from `feat/payment-receipt-refund-issue-6` into `dev`.
+- Confirm frontend payloads exactly match the documented contract; current E2E tests use documented payloads because no frontend sample was provided.
+- Apply V6 on staging with `ddl-auto=validate`; verify columns/constraints against MySQL.
+- Get hotel operations/design approval for official receipt branding/template and required contact fields.
+- Run load/concurrency review for duplicate settlement/refund submissions.
+- Do not add Bakong/real gateway integration unless explicitly approved by the team.

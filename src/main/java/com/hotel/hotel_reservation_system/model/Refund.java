@@ -15,7 +15,25 @@ import java.time.LocalDateTime;
 @Setter
 @NoArgsConstructor
 @Entity
-@Table(name = "refunds")
+@Table(
+    name = "refunds",
+    uniqueConstraints = {
+        @UniqueConstraint(
+            name = "uk_refunds_request_key",
+            columnNames = "request_key"
+        ),
+        @UniqueConstraint(
+            name = "uk_refunds_refund_reference",
+            columnNames = "refund_reference"
+        )
+    },
+    indexes = {
+        @Index(
+            name = "idx_refunds_payment_status",
+            columnList = "payment_id, refund_status"
+        )
+    }
+)
 public class Refund extends AuditableEntity {
 
     // ==========================================
@@ -25,6 +43,10 @@ public class Refund extends AuditableEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     // ==========================================
     // PAYMENT RELATIONSHIP
@@ -53,6 +75,9 @@ public class Refund extends AuditableEntity {
         scale = 2
     )
     private BigDecimal amount;
+
+    @Column(name = "currency", nullable = false, length = 3)
+    private String currency = "USD";
 
     @Column(name = "reason", nullable = false, columnDefinition = "TEXT")
     private String reason;
@@ -84,6 +109,9 @@ public class Refund extends AuditableEntity {
 
     @Column(name = "refund_reference", length = 255)
     private String refundReference;
+
+    @Column(name = "request_key", length = 100)
+    private String requestKey;
 
     // ==========================================
     // REFUND PROCESSING DATES
