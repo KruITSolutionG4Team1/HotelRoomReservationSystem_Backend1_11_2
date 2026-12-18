@@ -166,6 +166,27 @@ class SecurityIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void staffReviewsRejectCustomer() throws Exception {
+        mockMvc.perform(get("/api/v1/staff/reviews")
+                        .with(user(principal(UserRole.CUSTOMER))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void staffReviewsAllowAdmin() throws Exception {
+        mockMvc.perform(get("/api/v1/staff/reviews")
+                        .with(user(principal(UserRole.ADMIN))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void reviewPublishRejectsCustomer() throws Exception {
+        mockMvc.perform(post("/api/v1/staff/reviews/1/publish")
+                        .with(user(principal(UserRole.CUSTOMER))))
+                .andExpect(status().isForbidden());
+    }
+
     private CustomUserDetails principal(UserRole role) {
         return principal(role, null);
     }

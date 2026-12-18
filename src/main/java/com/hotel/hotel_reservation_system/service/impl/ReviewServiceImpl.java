@@ -25,6 +25,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.Locale;
 import java.util.Set;
 
 @Service
@@ -92,6 +95,64 @@ public class ReviewServiceImpl implements ReviewService {
                 reviewRepository.findByStatusOrderByCreatedAtDesc(ReviewStatus.PUBLISHED, pageable),
                 reviewMapper::toPublicResponse
         );
+    }
+
+    @Override
+    public PageResponse<ReviewResponse> getPendingReviews(Pageable pageable) {
+        return PageResponse.from(
+                reviewRepository.findByStatusOrderByCreatedAtDesc(ReviewStatus.PENDING, pageable),
+                reviewMapper::toResponse
+        );
+    }
+
+    @Override
+    @Transactional
+    public ReviewResponse publishReview(Long reviewId) {
+        return moderateReview(
+                reviewId,
+                ReviewStatus.PUBLISHED,
+                "Review published",
+                "Your review has been published."
+        );
+    }
+
+    @Override
+    @Transactional
+    public ReviewResponse hideReview(Long reviewId) {
+        return moderateReview(
+                reviewId,
+                ReviewStatus.HIDDEN,
+                "Review hidden",
+                "Your review is no longer publicly visible."
+        );
+    }
+
+    private ReviewResponse moderateReview(
+            Long reviewId,
+            ReviewStatus targetStatus,
+            String notificationTitle,
+            String notificationMessage
+    ) {
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new ResourceNotFoundException("Review not found"));
+        if (review.getStatus() == targetStatus) {
+            throw new ConflictException("Review is already " + targetStatus.name().toLowerCase(Locale.ROOT));
+        }
+
+        User moderator = getCurrentUser();
+        review.setStatus(targetStatus);
+        review.setReviewedBy(moderator);
+        review.setReviewedAt(LocalDateTime.now(ZoneOffset.UTC));
+        Review saved = reviewRepository.save(review);
+        notificationService.notifyUser(
+                review.getCustomer().getId(),
+                NotificationType.SYSTEM,
+                notificationTitle,
+                notificationMessage,
+                "REVIEW",
+                saved.getId()
+        );
+        return reviewMapper.toResponse(saved);
     }
 
     private Long currentUserId() {

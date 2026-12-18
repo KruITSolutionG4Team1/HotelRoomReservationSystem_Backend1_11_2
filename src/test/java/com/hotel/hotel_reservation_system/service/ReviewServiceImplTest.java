@@ -4,6 +4,7 @@ import com.hotel.hotel_reservation_system.dto.request.review.CreateReviewRequest
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
 import com.hotel.hotel_reservation_system.dto.response.review.PublicReviewResponse;
 import com.hotel.hotel_reservation_system.dto.response.review.ReviewResponse;
+import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.ReviewStatus;
 import com.hotel.hotel_reservation_system.enums.UserRole;
@@ -35,9 +36,11 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -129,6 +132,79 @@ class ReviewServiceImplTest {
         verify(reviewRepository).findByStatusOrderByCreatedAtDesc(ReviewStatus.PUBLISHED, pageable);
     }
 
+    @Test
+    void publishReviewSetsPublishedStatusAndNotifiesCustomer() {
+        ReviewResponse expected = ReviewResponse.builder().id(1L).rating(5).status(ReviewStatus.PUBLISHED).build();
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(moderator()));
+        when(userRepository.findById(11L)).thenReturn(Optional.of(moderator()));
+        when(reviewRepository.findById(1L)).thenReturn(Optional.of(review(ReviewStatus.PENDING)));
+        when(reviewRepository.save(any(Review.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(reviewMapper.toResponse(any(Review.class))).thenReturn(expected);
+
+        assertSame(expected, reviewService.publishReview(1L));
+
+        ArgumentCaptor<Review> captor = ArgumentCaptor.forClass(Review.class);
+        verify(reviewRepository).save(captor.capture());
+        assertEquals(ReviewStatus.PUBLISHED, captor.getValue().getStatus());
+        assertEquals(11L, captor.getValue().getReviewedBy().getId());
+        assertNotNull(captor.getValue().getReviewedAt());
+        verify(notificationService).notifyUser(
+                eq(7L),
+                eq(NotificationType.SYSTEM),
+                eq("Review published"),
+                eq("Your review has been published."),
+                eq("REVIEW"),
+                eq(1L)
+        );
+    }
+
+    @Test
+    void hideReviewSetsHiddenStatusAndNotifiesCustomer() {
+        ReviewResponse expected = ReviewResponse.builder().id(1L).rating(5).status(ReviewStatus.HIDDEN).build();
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(moderator()));
+        when(userRepository.findById(11L)).thenReturn(Optional.of(moderator()));
+        when(reviewRepository.findById(1L)).thenReturn(Optional.of(review(ReviewStatus.PUBLISHED)));
+        when(reviewRepository.save(any(Review.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(reviewMapper.toResponse(any(Review.class))).thenReturn(expected);
+
+        assertSame(expected, reviewService.hideReview(1L));
+
+        ArgumentCaptor<Review> captor = ArgumentCaptor.forClass(Review.class);
+        verify(reviewRepository).save(captor.capture());
+        assertEquals(ReviewStatus.HIDDEN, captor.getValue().getStatus());
+        verify(notificationService).notifyUser(
+                eq(7L),
+                eq(NotificationType.SYSTEM),
+                eq("Review hidden"),
+                eq("Your review is no longer publicly visible."),
+                eq("REVIEW"),
+                eq(1L)
+        );
+    }
+
+    @Test
+    void publishReviewRejectsAlreadyPublishedReview() {
+        when(reviewRepository.findById(1L)).thenReturn(Optional.of(review(ReviewStatus.PUBLISHED)));
+
+        assertThrows(ConflictException.class, () -> reviewService.publishReview(1L));
+    }
+
+    @Test
+    void getPendingReviewsUsesPendingStatus() {
+        Review review = review(ReviewStatus.PENDING);
+        ReviewResponse response = ReviewResponse.builder().id(1L).rating(4).build();
+        var pageable = PageRequest.of(0, 10);
+
+        when(reviewRepository.findByStatusOrderByCreatedAtDesc(ReviewStatus.PENDING, pageable))
+                .thenReturn(new PageImpl<>(List.of(review)));
+        when(reviewMapper.toResponse(review)).thenReturn(response);
+
+        PageResponse<ReviewResponse> result = reviewService.getPendingReviews(pageable);
+
+        assertEquals(1, result.getItems().size());
+        assertSame(response, result.getItems().getFirst());
+    }
+
     private CreateReviewRequest reviewRequest() {
         CreateReviewRequest request = new CreateReviewRequest();
         request.setReservationId(100L);
@@ -143,6 +219,24 @@ class ReviewServiceImplTest {
         user.setEmail("customer@example.com");
         user.setRole(UserRole.CUSTOMER);
         return user;
+    }
+
+    private User moderator() {
+        User user = new User();
+        user.setId(11L);
+        user.setEmail("admin@example.com");
+        user.setRole(UserRole.ADMIN);
+        return user;
+    }
+
+    private Review review(ReviewStatus status) {
+        Review review = new Review();
+        review.setId(1L);
+        review.setCustomer(customer());
+        review.setRating(5);
+        review.setComment("Great stay");
+        review.setStatus(status);
+        return review;
     }
 
     private Reservation reservation(ReservationStatus status) {

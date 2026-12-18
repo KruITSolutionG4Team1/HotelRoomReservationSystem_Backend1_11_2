@@ -13,4 +13,10 @@ public interface ReviewService {
     PageResponse<ReviewResponse> getMyReviews(Pageable pageable);
 
     PageResponse<PublicReviewResponse> getPublicReviews(Pageable pageable);
+
+    PageResponse<ReviewResponse> getPendingReviews(Pageable pageable);
+
+    ReviewResponse publishReview(Long reviewId);
+
+    ReviewResponse hideReview(Long reviewId);
 }
