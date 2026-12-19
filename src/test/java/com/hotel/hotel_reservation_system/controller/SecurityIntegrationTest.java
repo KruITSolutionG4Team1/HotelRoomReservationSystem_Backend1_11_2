@@ -50,6 +50,8 @@ class SecurityIntegrationTest {
     private ReviewService reviewService;
     @MockitoBean
     private NotificationService notificationService;
+    @MockitoBean
+    private com.hotel.hotel_reservation_system.service.HotelService hotelService;
 
     @Test
     void meRequiresAuthentication() throws Exception {
@@ -157,6 +159,32 @@ class SecurityIntegrationTest {
     @Test
     void publicReviewsAllowAnonymous() throws Exception {
         mockMvc.perform(get("/api/v1/reviews/public"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void publicHotelProfileAllowsAnonymous() throws Exception {
+        mockMvc.perform(get("/api/v1/hotel/public"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void adminHotelProfileRejectsAnonymous() throws Exception {
+        mockMvc.perform(get("/api/v1/hotel/admin/profile"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void adminHotelProfileRejectsCustomer() throws Exception {
+        mockMvc.perform(get("/api/v1/hotel/admin/profile")
+                        .with(user(principal(UserRole.CUSTOMER))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminHotelProfileAllowsAdmin() throws Exception {
+        mockMvc.perform(get("/api/v1/hotel/admin/profile")
+                        .with(user(principal(UserRole.ADMIN))))
                 .andExpect(status().isOk());
     }
 

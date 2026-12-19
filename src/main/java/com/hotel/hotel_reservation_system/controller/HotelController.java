@@ -1,11 +1,93 @@
 package com.hotel.hotel_reservation_system.controller;
 
-import org.springframework.web.bind.annotation.RequestMapping;
+import com.hotel.hotel_reservation_system.dto.request.hotel.HotelImageRequest;
+import com.hotel.hotel_reservation_system.dto.request.hotel.UpdateHotelFacilitiesRequest;
+import com.hotel.hotel_reservation_system.dto.request.hotel.UpdateHotelRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.ApiResponse;
+import com.hotel.hotel_reservation_system.dto.response.facility.FacilityResponse;
+import com.hotel.hotel_reservation_system.dto.response.hotel.HotelImageResponse;
+import com.hotel.hotel_reservation_system.dto.response.hotel.HotelResponse;
+import com.hotel.hotel_reservation_system.dto.response.hotel.PublicHotelResponse;
+import com.hotel.hotel_reservation_system.service.HotelService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
-@PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
 @RequestMapping("/api/v1/hotel")
+@RequiredArgsConstructor
 public class HotelController {
+
+    private final HotelService hotelService;
+
+    @GetMapping("/public")
+    public ApiResponse<PublicHotelResponse> getPublicProfile() {
+        return ApiResponse.success(hotelService.getPublicProfile());
+    }
+
+    @GetMapping("/public/facilities")
+    public ApiResponse<List<FacilityResponse>> getPublicFacilities() {
+        return ApiResponse.success(hotelService.getPublicFacilities());
+    }
+
+    @GetMapping("/public/policies")
+    public ApiResponse<PublicHotelResponse> getPublicPolicies() {
+        return ApiResponse.success(hotelService.getPublicPolicies());
+    }
+
+    @GetMapping("/public/images")
+    public ApiResponse<List<HotelImageResponse>> getPublicImages() {
+        return ApiResponse.success(hotelService.getPublicImages());
+    }
+
+    @GetMapping("/admin/profile")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<HotelResponse> getAdminProfile() {
+        return ApiResponse.success(hotelService.getAdminProfile());
+    }
+
+    @PutMapping("/admin/profile")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<HotelResponse> updateProfile(@Valid @RequestBody UpdateHotelRequest request) {
+        return ApiResponse.success("Hotel profile updated", hotelService.updateProfile(request));
+    }
+
+    @PutMapping("/admin/facilities")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<HotelResponse> updateFacilities(@Valid @RequestBody UpdateHotelFacilitiesRequest request) {
+        return ApiResponse.success("Hotel facilities updated", hotelService.updateFacilities(request));
+    }
+
+    @PostMapping("/admin/images")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<HotelImageResponse>> addImage(@Valid @RequestBody HotelImageRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success("Hotel image added", hotelService.addImage(request)));
+    }
+
+    @PutMapping("/admin/images/{imageId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<HotelImageResponse> updateImage(@PathVariable Long imageId,
+                                                       @Valid @RequestBody HotelImageRequest request) {
+        return ApiResponse.success("Hotel image updated", hotelService.updateImage(imageId, request));
+    }
+
+    @DeleteMapping("/admin/images/{imageId}")
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<Void> deleteImage(@PathVariable Long imageId) {
+        hotelService.deleteImage(imageId);
+        return ApiResponse.success("Hotel image deleted", null);
+    }
 }

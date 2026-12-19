@@ -46,6 +46,7 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health", "/actuator/health/**", "/error").permitAll()
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/availability/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/hotel/public/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/reviews/public").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/reservations/quote").permitAll()
                 .requestMatchers(HttpMethod.POST,
