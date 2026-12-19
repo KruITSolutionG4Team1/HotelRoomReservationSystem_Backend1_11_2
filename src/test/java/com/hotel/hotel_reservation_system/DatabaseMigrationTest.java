@@ -51,7 +51,13 @@ class DatabaseMigrationTest {
 
     @Test
     void v1MigrationAppliesAndRepositoriesLoad() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("6");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("7");
+
+        Integer hotelCount = jdbcTemplate.queryForObject(
+            "SELECT COUNT(*) FROM hotel_profile WHERE singleton_key = 1",
+            Integer.class
+        );
+        assertThat(hotelCount).isEqualTo(1);
 
         Integer tableCount = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()",

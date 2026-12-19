@@ -13,19 +13,28 @@ import com.hotel.hotel_reservation_system.mapper.HotelMapper;
 import com.hotel.hotel_reservation_system.model.Facility;
 import com.hotel.hotel_reservation_system.model.Hotel;
 import com.hotel.hotel_reservation_system.model.HotelPhoto;
+import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.repository.FacilityRepository;
 import com.hotel.hotel_reservation_system.repository.HotelPhotoRepository;
 import com.hotel.hotel_reservation_system.repository.HotelRepository;
+import com.hotel.hotel_reservation_system.repository.UserRepository;
+import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
+import com.hotel.hotel_reservation_system.service.AuditService;
+import com.hotel.hotel_reservation_system.service.FileStorageService;
 import com.hotel.hotel_reservation_system.service.HotelService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.net.URI;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class HotelServiceImpl implements HotelService {
 
     private static final int SINGLETON_KEY = 1;
@@ -35,27 +44,27 @@ public class HotelServiceImpl implements HotelService {
     private final HotelPhotoRepository hotelPhotoRepository;
     private final FacilityRepository facilityRepository;
     private final HotelMapper hotelMapper;
+    private final AuditService auditService;
+    private final CurrentUserProvider currentUserProvider;
+    private final UserRepository userRepository;
+    private final FileStorageService fileStorageService;
 
     @Override
-    @Transactional
     public PublicHotelResponse getPublicProfile() {
-        return hotelMapper.toPublicResponse(getOrCreateHotel());
+        return hotelMapper.toPublicResponse(getHotel());
     }
 
     @Override
-    @Transactional
     public List<FacilityResponse> getPublicFacilities() {
         return getPublicProfile().getFacilities();
     }
 
     @Override
-    @Transactional
     public PublicHotelResponse getPublicPolicies() {
         return getPublicProfile();
     }
 
     @Override
-    @Transactional
     public List<HotelImageResponse> getPublicImages() {
         return getPublicProfile().getImages();
     }
@@ -70,15 +79,20 @@ public class HotelServiceImpl implements HotelService {
     @Transactional
     public HotelResponse updateProfile(UpdateHotelRequest request) {
         Hotel hotel = getOrCreateHotel();
+        Map<String, Object> before = profileSnapshot(hotel);
         validateImageUrl(request.getLogoUrl(), "Logo URL");
         hotelMapper.updateEntity(hotel, request);
-        return hotelMapper.toResponse(hotelRepository.save(hotel));
+        Hotel saved = hotelRepository.save(hotel);
+        audit("UPDATE_HOTEL_PROFILE", saved.getId(), before, profileSnapshot(saved), "Hotel profile updated");
+        return hotelMapper.toResponse(saved);
     }
 
     @Override
     @Transactional
     public HotelResponse updateFacilities(UpdateHotelFacilitiesRequest request) {
         Hotel hotel = getOrCreateHotel();
+        Map<String, Object> before = Map.of("facilityIds", hotel.getHotelFacilities().stream()
+                .map(hf -> hf.getFacility().getId()).sorted().toList());
         List<Long> ids = request.getFacilityIds().stream().distinct().toList();
         List<Facility> facilities = facilityRepository.findAllById(ids);
         if (facilities.size() != ids.size()) {
@@ -88,7 +102,11 @@ public class HotelServiceImpl implements HotelService {
             throw new BadRequestException("Inactive facilities cannot be assigned to the hotel profile");
         }
         hotel.setFacilities(new java.util.HashSet<>(facilities));
-        return hotelMapper.toResponse(hotelRepository.save(hotel));
+        Hotel saved = hotelRepository.save(hotel);
+        Map<String, Object> after = Map.of("facilityIds", saved.getHotelFacilities().stream()
+                .map(hf -> hf.getFacility().getId()).sorted().toList());
+        audit("UPDATE_HOTEL_FACILITIES", saved.getId(), before, after, "Hotel facilities updated");
+        return hotelMapper.toResponse(saved);
     }
 
     @Override
@@ -103,28 +121,58 @@ public class HotelServiceImpl implements HotelService {
         photo.setHotel(hotel);
         hotelMapper.applyImageRequest(photo, request);
         hotel.getImages().add(photo);
-        return hotelMapper.toImageResponse(hotelPhotoRepository.save(photo));
+        HotelPhoto saved = hotelPhotoRepository.save(photo);
+        audit("ADD_HOTEL_IMAGE", saved.getId(), null, imageSnapshot(saved), "Hotel image added");
+        return hotelMapper.toImageResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public HotelImageResponse uploadImage(MultipartFile file, String caption, Integer displayOrder, Boolean primary) {
+        Hotel hotel = getOrCreateHotel();
+        String imageUrl = fileStorageService.uploadImage(file, "hotel");
+        if (Boolean.TRUE.equals(primary)) {
+            hotel.getImages().forEach(photo -> photo.setPrimary(false));
+        }
+        HotelPhoto photo = new HotelPhoto();
+        photo.setHotel(hotel);
+        photo.setImageUrl(imageUrl);
+        photo.setCaption(caption == null || caption.isBlank() ? null : caption.trim());
+        photo.setDisplayOrder(displayOrder == null ? 0 : displayOrder);
+        photo.setPrimary(Boolean.TRUE.equals(primary));
+        hotel.getImages().add(photo);
+        HotelPhoto saved = hotelPhotoRepository.save(photo);
+        audit("UPLOAD_HOTEL_IMAGE", saved.getId(), null, imageSnapshot(saved), "Hotel image uploaded");
+        return hotelMapper.toImageResponse(saved);
     }
 
     @Override
     @Transactional
     public HotelImageResponse updateImage(Long imageId, HotelImageRequest request) {
-        Hotel hotel = getOrCreateHotel();
+        Hotel hotel = getHotel();
         validateImageUrl(request.getImageUrl(), "Image URL");
         HotelPhoto photo = getOwnedImage(hotel, imageId);
+        Map<String, Object> before = imageSnapshot(photo);
         if (Boolean.TRUE.equals(request.getPrimary())) {
             hotel.getImages().forEach(existing -> existing.setPrimary(false));
         }
         hotelMapper.applyImageRequest(photo, request);
-        return hotelMapper.toImageResponse(photo);
+        HotelPhoto saved = hotelPhotoRepository.save(photo);
+        audit("UPDATE_HOTEL_IMAGE", saved.getId(), before, imageSnapshot(saved), "Hotel image updated");
+        return hotelMapper.toImageResponse(saved);
     }
 
     @Override
     @Transactional
     public void deleteImage(Long imageId) {
-        Hotel hotel = getOrCreateHotel();
+        Hotel hotel = getHotel();
         HotelPhoto photo = getOwnedImage(hotel, imageId);
+        Map<String, Object> before = imageSnapshot(photo);
+        String url = photo.getImageUrl();
         hotel.getImages().remove(photo);
+        hotelPhotoRepository.delete(photo);
+        fileStorageService.deleteByUrl(url);
+        audit("DELETE_HOTEL_IMAGE", imageId, before, null, "Hotel image deleted");
     }
 
     private HotelPhoto getOwnedImage(Hotel hotel, Long imageId) {
@@ -136,6 +184,16 @@ public class HotelServiceImpl implements HotelService {
         return photo;
     }
 
+    private Hotel getHotel() {
+        return hotelRepository.findFirstBySingletonKeyOrderByIdAsc(SINGLETON_KEY)
+                .orElseGet(() -> {
+                    Hotel hotel = new Hotel();
+                    hotel.setSingletonKey(SINGLETON_KEY);
+                    hotel.setHotelName(DEFAULT_HOTEL_NAME);
+                    return hotel;
+                });
+    }
+
     private Hotel getOrCreateHotel() {
         return hotelRepository.findFirstBySingletonKeyOrderByIdAsc(SINGLETON_KEY)
                 .orElseGet(() -> {
@@ -144,6 +202,40 @@ public class HotelServiceImpl implements HotelService {
                     hotel.setHotelName(DEFAULT_HOTEL_NAME);
                     return hotelRepository.save(hotel);
                 });
+    }
+
+    private void audit(String action, Long entityId, Map<String, Object> oldValues,
+                       Map<String, Object> newValues, String details) {
+        User actor = currentUserProvider.principal()
+                .flatMap(p -> userRepository.findById(p.getId()))
+                .orElse(null);
+        auditService.record(actor, action, "HOTEL_PROFILE", entityId, oldValues, newValues, details);
+    }
+
+    private Map<String, Object> profileSnapshot(Hotel hotel) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("hotelName", hotel.getHotelName());
+        map.put("description", hotel.getDescription());
+        map.put("address", hotel.getAddress());
+        map.put("city", hotel.getCity());
+        map.put("country", hotel.getCountry());
+        map.put("phone", hotel.getPhone());
+        map.put("email", hotel.getEmail());
+        map.put("website", hotel.getWebsite());
+        map.put("checkInTime", hotel.getCheckInTime() == null ? null : hotel.getCheckInTime().toString());
+        map.put("checkOutTime", hotel.getCheckOutTime() == null ? null : hotel.getCheckOutTime().toString());
+        map.put("taxRate", hotel.getTaxRate());
+        map.put("logoUrl", hotel.getLogoUrl());
+        return map;
+    }
+
+    private Map<String, Object> imageSnapshot(HotelPhoto photo) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("imageUrl", photo.getImageUrl());
+        map.put("caption", photo.getCaption());
+        map.put("displayOrder", photo.getDisplayOrder());
+        map.put("primary", photo.isPrimary());
+        return map;
     }
 
     private void validateImageUrl(String value, String fieldName) {

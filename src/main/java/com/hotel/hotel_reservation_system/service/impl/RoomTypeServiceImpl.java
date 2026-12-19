@@ -20,6 +20,7 @@ import com.hotel.hotel_reservation_system.repository.FacilityRepository;
 import com.hotel.hotel_reservation_system.repository.RoomPhotoRepository;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.service.FileStorageService;
 import com.hotel.hotel_reservation_system.service.RoomTypeService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +29,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,6 +44,7 @@ public class RoomTypeServiceImpl implements RoomTypeService {
     private final FacilityRepository facilityRepository;
     private final RoomPhotoRepository roomPhotoRepository;
     private final RoomMapper roomMapper;
+    private final FileStorageService fileStorageService;
 
     @Override
     @Transactional
@@ -135,10 +138,31 @@ public class RoomTypeServiceImpl implements RoomTypeService {
 
     @Override
     @Transactional
+    public RoomTypeImageResponse uploadImage(Long roomTypeId, MultipartFile file, String caption, Integer displayOrder, Boolean primary) {
+        RoomType roomType = getEntity(roomTypeId);
+        String imageUrl = fileStorageService.uploadImage(file, "room-types/" + roomTypeId);
+        if (Boolean.TRUE.equals(primary)) {
+            roomType.getPhotos().forEach(photo -> photo.setPrimary(false));
+        }
+        RoomPhoto photo = new RoomPhoto();
+        photo.setRoomType(roomType);
+        photo.setImageUrl(imageUrl);
+        photo.setCaption(caption == null || caption.isBlank() ? null : caption.trim());
+        photo.setDisplayOrder(displayOrder == null ? 0 : displayOrder);
+        photo.setPrimary(Boolean.TRUE.equals(primary));
+        roomType.getPhotos().add(photo);
+        return roomMapper.toImageResponse(roomPhotoRepository.save(photo));
+    }
+
+    @Override
+    @Transactional
     public void deleteImage(Long roomTypeId, Long imageId) {
         RoomType roomType = getEntity(roomTypeId);
         RoomPhoto photo = getOwnedImage(roomTypeId, imageId);
+        String url = photo.getImageUrl();
         roomType.getPhotos().remove(photo);
+        roomPhotoRepository.delete(photo);
+        fileStorageService.deleteByUrl(url);
     }
 
     private RoomPhoto getOwnedImage(Long roomTypeId, Long imageId) {

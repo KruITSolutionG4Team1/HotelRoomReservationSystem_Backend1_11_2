@@ -8,6 +8,7 @@ import com.hotel.hotel_reservation_system.dto.request.room.UpdateRoomTypeRequest
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
 import com.hotel.hotel_reservation_system.dto.response.room.RoomTypeImageResponse;
 import com.hotel.hotel_reservation_system.dto.response.room.RoomTypeResponse;
+import org.springframework.web.multipart.MultipartFile;
 
 public interface RoomTypeService {
 
@@ -24,6 +25,8 @@ public interface RoomTypeService {
     RoomTypeResponse updateFacilities(Long id, UpdateRoomTypeFacilitiesRequest request);
 
     RoomTypeImageResponse addImage(Long roomTypeId, RoomTypeImageRequest request);
+
+    RoomTypeImageResponse uploadImage(Long roomTypeId, MultipartFile file, String caption, Integer displayOrder, Boolean primary);
 
     RoomTypeImageResponse updateImage(Long roomTypeId, Long imageId, RoomTypeImageRequest request);
 

@@ -10,6 +10,8 @@ import com.hotel.hotel_reservation_system.dto.response.hotel.PublicHotelResponse
 
 import java.util.List;
 
+import org.springframework.web.multipart.MultipartFile;
+
 public interface HotelService {
 
     PublicHotelResponse getPublicProfile();
@@ -27,6 +29,8 @@ public interface HotelService {
     HotelResponse updateFacilities(UpdateHotelFacilitiesRequest request);
 
     HotelImageResponse addImage(HotelImageRequest request);
+
+    HotelImageResponse uploadImage(MultipartFile file, String caption, Integer displayOrder, Boolean primary);
 
     HotelImageResponse updateImage(Long imageId, HotelImageRequest request);
 

@@ -25,7 +25,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.http.MediaType;
 
 @RestController
 @RequestMapping("/api/v1/room-types")
@@ -75,6 +78,18 @@ public class RoomTypeController {
     public ResponseEntity<ApiResponse<RoomTypeImageResponse>> addImage(@PathVariable Long id, @Valid @RequestBody RoomTypeImageRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Room type image added", roomTypeService.addImage(id, request)));
+    }
+
+    @PostMapping(value = "/{id}/images/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<RoomTypeImageResponse>> uploadImage(
+            @PathVariable Long id,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "caption", required = false) String caption,
+            @RequestParam(value = "displayOrder", required = false) Integer displayOrder,
+            @RequestParam(value = "primary", required = false) Boolean primary) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success("Room type image uploaded", roomTypeService.uploadImage(id, file, caption, displayOrder, primary)));
     }
 
     @PatchMapping("/{id}/images/{imageId}")
