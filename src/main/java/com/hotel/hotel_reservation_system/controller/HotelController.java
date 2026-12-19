@@ -67,6 +67,12 @@ public class HotelController {
         return ApiResponse.success("Hotel profile updated", hotelService.updateProfile(request));
     }
 
+    @PostMapping(value = "/admin/profile/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
+    public ApiResponse<HotelResponse> uploadLogo(@RequestParam("file") MultipartFile file) {
+        return ApiResponse.success("Hotel logo updated", hotelService.uploadLogo(file));
+    }
+
     @PutMapping("/admin/facilities")
     @PreAuthorize("hasAnyRole('ADMIN','SUPER_ADMIN')")
     public ApiResponse<HotelResponse> updateFacilities(@Valid @RequestBody UpdateHotelFacilitiesRequest request) {

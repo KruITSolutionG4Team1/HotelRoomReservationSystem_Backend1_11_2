@@ -81,9 +81,27 @@ public class HotelServiceImpl implements HotelService {
         Hotel hotel = getOrCreateHotel();
         Map<String, Object> before = profileSnapshot(hotel);
         validateImageUrl(request.getLogoUrl(), "Logo URL");
+        String oldLogo = hotel.getLogoUrl();
         hotelMapper.updateEntity(hotel, request);
         Hotel saved = hotelRepository.save(hotel);
+        if (oldLogo != null && !oldLogo.equals(saved.getLogoUrl())) {
+            fileStorageService.deleteByUrl(oldLogo);
+        }
         audit("UPDATE_HOTEL_PROFILE", saved.getId(), before, profileSnapshot(saved), "Hotel profile updated");
+        return hotelMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public HotelResponse uploadLogo(MultipartFile file) {
+        Hotel hotel = getOrCreateHotel();
+        Map<String, Object> before = profileSnapshot(hotel);
+        String oldLogo = hotel.getLogoUrl();
+        String logoUrl = fileStorageService.uploadImage(file, "hotel/logo");
+        hotel.setLogoUrl(logoUrl);
+        Hotel saved = hotelRepository.save(hotel);
+        fileStorageService.deleteByUrl(oldLogo);
+        audit("UPLOAD_HOTEL_LOGO", saved.getId(), before, profileSnapshot(saved), "Hotel logo uploaded");
         return hotelMapper.toResponse(saved);
     }
 

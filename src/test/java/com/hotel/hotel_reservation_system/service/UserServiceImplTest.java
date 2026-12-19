@@ -34,6 +34,8 @@ class UserServiceImplTest {
     private UserMapper userMapper;
     @Mock
     private CurrentUserProvider currentUserProvider;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.FileStorageService fileStorageService;
 
     @InjectMocks
     private UserServiceImpl userService;

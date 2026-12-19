@@ -12,11 +12,13 @@ import com.hotel.hotel_reservation_system.mapper.UserMapper;
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
+import com.hotel.hotel_reservation_system.service.FileStorageService;
 import com.hotel.hotel_reservation_system.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
@@ -26,6 +28,7 @@ public class UserServiceImpl implements UserService {
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
     private final CurrentUserProvider currentUserProvider;
+    private final FileStorageService fileStorageService;
 
     @Override
     @Transactional
@@ -70,8 +73,25 @@ public class UserServiceImpl implements UserService {
     public MyProfileResponse updateMyProfile(UpdateProfileRequest request) {
         User user = getCurrentUser();
         String phone = normalizePhone(request.getPhone());
+        String oldImage = user.getProfileImage();
         userMapper.applyProfileUpdate(request, user, phone);
-        return userMapper.toMyProfileResponse(userRepository.save(user));
+        MyProfileResponse response = userMapper.toMyProfileResponse(userRepository.save(user));
+        if (oldImage != null && !oldImage.equals(user.getProfileImage())) {
+            fileStorageService.deleteByUrl(oldImage);
+        }
+        return response;
+    }
+
+    @Override
+    @Transactional
+    public MyProfileResponse uploadProfileImage(MultipartFile file) {
+        User user = getCurrentUser();
+        String oldImage = user.getProfileImage();
+        String imageUrl = fileStorageService.uploadImage(file, "profiles/" + user.getId());
+        user.setProfileImage(imageUrl);
+        MyProfileResponse response = userMapper.toMyProfileResponse(userRepository.save(user));
+        fileStorageService.deleteByUrl(oldImage);
+        return response;
     }
 
     private User getCurrentUser() {

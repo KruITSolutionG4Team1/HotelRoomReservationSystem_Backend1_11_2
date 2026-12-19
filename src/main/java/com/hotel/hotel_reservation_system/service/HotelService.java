@@ -26,6 +26,8 @@ public interface HotelService {
 
     HotelResponse updateProfile(UpdateHotelRequest request);
 
+    HotelResponse uploadLogo(MultipartFile file);
+
     HotelResponse updateFacilities(UpdateHotelFacilitiesRequest request);
 
     HotelImageResponse addImage(HotelImageRequest request);
