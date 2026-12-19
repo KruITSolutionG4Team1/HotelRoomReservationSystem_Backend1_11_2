@@ -10,6 +10,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -44,5 +45,11 @@ public class CustomerProfileController {
     @PostMapping(value = "/image", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ApiResponse<MyProfileResponse> uploadProfileImage(@RequestParam("file") MultipartFile file) {
         return ApiResponse.success("Profile image updated", userService.uploadProfileImage(file));
+    }
+
+    @Operation(summary = "Delete current customer profile image")
+    @DeleteMapping("/image")
+    public ApiResponse<MyProfileResponse> deleteProfileImage() {
+        return ApiResponse.success("Profile image deleted", userService.deleteProfileImage());
     }
 }
