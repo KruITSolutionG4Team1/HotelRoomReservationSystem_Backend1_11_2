@@ -11,7 +11,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
-import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.mysql.MySQLContainer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -19,22 +19,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
     "spring.flyway.enabled=true",
     "spring.jpa.hibernate.ddl-auto=validate",
-    "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
-    "spring.datasource.driver-class-name=org.postgresql.Driver"
+    "spring.jpa.database-platform=org.hibernate.dialect.MySQLDialect",
+    "spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver"
 })
 class DatabaseMigrationTest {
 
     @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17")
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.0")
         .withDatabaseName("hotel_reservation_test")
         .withUsername("test")
         .withPassword("test");
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("spring.datasource.url", mysql::getJdbcUrl);
+        registry.add("spring.datasource.username", mysql::getUsername);
+        registry.add("spring.datasource.password", mysql::getPassword);
     }
 
     @Autowired
@@ -60,7 +60,7 @@ class DatabaseMigrationTest {
         assertThat(hotelCount).isEqualTo(1);
 
         Integer tableCount = jdbcTemplate.queryForObject(
-            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()",
             Integer.class
         );
         assertThat(tableCount).isEqualTo(32);
