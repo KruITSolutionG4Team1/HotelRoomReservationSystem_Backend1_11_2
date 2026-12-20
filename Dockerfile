@@ -15,8 +15,7 @@ RUN --mount=type=cache,target=/root/.m2 \
     && cp "$jar_file" /app/app.jar
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
-ENV JAVA_OPTS="" \
-    SERVER_PORT=8080
+ENV JAVA_OPTS=""
 WORKDIR /app
 
 RUN groupadd --system --gid 1001 app \
@@ -27,4 +26,4 @@ COPY --from=build --chown=1001:1001 /app/app.jar /app/app.jar
 USER 1001:1001
 EXPOSE 8080
 
-ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dserver.port=${SERVER_PORT:-${PORT:-8080}} -jar /app/app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -Dserver.port=${PORT:-${SERVER_PORT:-8080}} -jar /app/app.jar"]
