@@ -509,7 +509,7 @@ class CustomerWorkflowIntegrationTest {
                 .andExpect(status().isOk());
 
         ArgumentCaptor<String> linkCaptor = ArgumentCaptor.forClass(String.class);
-        verify(emailService, atLeastOnce()).sendVerificationEmail(eq(email), linkCaptor.capture());
+        verify(emailService, atLeastOnce()).sendVerificationEmail(eq(email), org.mockito.ArgumentMatchers.anyString(), linkCaptor.capture());
         String verificationToken = tokenFrom(linkCaptor.getValue());
 
         mockMvc.perform(post("/api/v1/auth/verify-email")

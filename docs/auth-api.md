@@ -60,7 +60,17 @@ Response `200`: `{ "success": true, "message": "Logged out", "data": null }`
 
 ### POST `/api/v1/auth/verify-email` (public)
 Request: `{ "token": "raw-token-from-email-link" }`
-Response `200`: success message. Errors: `400` invalid/expired/used token.
+Response `200`: success message. Errors: `400` invalid/expired/used token. On success a welcome email is sent.
+
+### POST `/api/v1/auth/request-otp` (public)
+Request: `{ "email": "user@example.com" }`
+Response `200`: generic success — `{ "message": "If the account exists, a verification code has been sent" }` (does not reveal account existence). Only active, unverified accounts receive an email. Rate limited.
+Behavior: issues a 6-digit OTP (stored as SHA-256 hash, 10-minute expiry, max 5 attempts). Any previously active OTP for the user is invalidated.
+
+### POST `/api/v1/auth/verify-otp` (public)
+Request: `{ "email": "user@example.com", "code": "123456" }`
+Response `200`: `{ "message": "Email verified" }`. On success the welcome email is sent and the OTP becomes single-use.
+Errors: `400` invalid/expired/used OTP or wrong code (a wrong code counts toward the 5-attempt limit; the code is consumed once the limit is reached). Rate limited.
 
 ### POST `/api/v1/auth/resend-verification` (public)
 Request: `{ "email": "user@example.com" }`
@@ -72,7 +82,7 @@ Response `200`: generic success (does not reveal account existence). Only verifi
 
 ### POST `/api/v1/auth/reset-password` (public)
 Request: `{ "token": "raw-token-from-email-link", "newPassword": "NewPassword1!" }`
-Response `200`: success message. Errors: `400` invalid/expired/used token.
+Response `200`: success message. Errors: `400` invalid/expired/used token. On success a password-reset confirmation email is sent.
 
 ### GET `/api/v1/auth/me` (authenticated)
 Header: `Authorization: Bearer <accessToken>`
@@ -91,11 +101,12 @@ Rules: no `CUSTOMER` here; `STAFF` requires `staffDuty`; `ADMIN/SUPER_ADMIN` mus
 ## Security/ops notes
 - Public auth endpoints are rate-limited (HTTP 429).
 - JWT secret must be >= 32 bytes (`openssl rand -base64 32`).
-- Email delivery is required for register/resend/reset flows; failed delivery returns server error and the client should retry/resend.
-- Stale unverified CUSTOMER accounts and expired/used tokens are purged by scheduled cleanup (`app.auth.cleanup-*`).
+- Email delivery is required for register/resend/reset/OTP flows; failed delivery returns server error and the client should retry/resend.
+- OTP codes are never logged or stored in plaintext; only the SHA-256 hash is persisted.
+- Stale unverified CUSTOMER accounts and expired/used tokens (including OTP codes) are purged by scheduled cleanup (`app.auth.cleanup-*`).
 
 ## RBAC
-- Public: register/login/refresh/logout/verify-email/resend-verification/forgot-password/reset-password, health, swagger.
+- Public: register/login/refresh/logout/verify-email/request-otp/verify-otp/resend-verification/forgot-password/reset-password, health, swagger.
 - Default: all other `/api/v1/**` require authentication.
 - Authorities: `ROLE_CUSTOMER|ROLE_STAFF|ROLE_ADMIN|ROLE_SUPER_ADMIN`; staff also gets `DUTY_FRONT_DESK|DUTY_HOUSEKEEPING`.
 - Business endpoint ownership/permission checks must be enforced in service/controller as endpoints are implemented.

@@ -51,7 +51,7 @@ class DatabaseMigrationTest {
 
     @Test
     void v1MigrationAppliesAndRepositoriesLoad() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("7");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
 
         Integer hotelCount = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM hotel_profile WHERE singleton_key = 1",
@@ -63,7 +63,7 @@ class DatabaseMigrationTest {
             "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'",
             Integer.class
         );
-        assertThat(tableCount).isEqualTo(32);
+        assertThat(tableCount).isEqualTo(33);
 
         assertThat(userRepository.count()).isZero();
         assertThat(telegramNotificationRepository.count()).isZero();

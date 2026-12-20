@@ -4,9 +4,11 @@ import com.hotel.hotel_reservation_system.dto.request.auth.ForgotPasswordRequest
 import com.hotel.hotel_reservation_system.dto.request.auth.LoginRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.RefreshTokenRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.RegisterRequest;
+import com.hotel.hotel_reservation_system.dto.request.auth.RequestOtpRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.ResendVerificationRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.ResetPasswordRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.VerifyEmailRequest;
+import com.hotel.hotel_reservation_system.dto.request.auth.VerifyOtpRequest;
 import com.hotel.hotel_reservation_system.dto.response.auth.AuthUserResponse;
 import com.hotel.hotel_reservation_system.dto.response.auth.LoginResponse;
 import com.hotel.hotel_reservation_system.dto.response.auth.RegisterResponse;
@@ -64,6 +66,20 @@ public class AuthController {
     public ApiResponse<Void> verifyEmail(@Valid @RequestBody VerifyEmailRequest request, HttpServletRequest httpRequest) {
         authRateLimiter.check("verify-email", clientKey(httpRequest, null));
         authService.verifyEmail(request);
+        return ApiResponse.success("Email verified", null);
+    }
+
+    @PostMapping("/request-otp")
+    public ApiResponse<Void> requestOtp(@Valid @RequestBody RequestOtpRequest request, HttpServletRequest httpRequest) {
+        authRateLimiter.check("request-otp", clientKey(httpRequest, request.getEmail()));
+        authService.requestOtp(request);
+        return ApiResponse.success("If the account exists, a verification code has been sent", null);
+    }
+
+    @PostMapping("/verify-otp")
+    public ApiResponse<Void> verifyOtp(@Valid @RequestBody VerifyOtpRequest request, HttpServletRequest httpRequest) {
+        authRateLimiter.check("verify-otp", clientKey(httpRequest, request.getEmail()));
+        authService.verifyOtp(request);
         return ApiResponse.success("Email verified", null);
     }
 

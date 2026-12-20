@@ -2,6 +2,7 @@ package com.hotel.hotel_reservation_system.service.impl;
 
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.enums.UserRole;
+import com.hotel.hotel_reservation_system.repository.EmailOtpCodeRepository;
 import com.hotel.hotel_reservation_system.repository.EmailVerificationTokenRepository;
 import com.hotel.hotel_reservation_system.repository.PasswordResetTokenRepository;
 import com.hotel.hotel_reservation_system.repository.RefreshTokenRepository;
@@ -27,6 +28,7 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
     private final UserRepository userRepository;
     private final EmailVerificationTokenRepository emailVerificationTokenRepository;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
+    private final EmailOtpCodeRepository emailOtpCodeRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final long cleanupUnverifiedAfterHours;
     private final TransactionTemplate transactionTemplate;
@@ -35,6 +37,7 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
             UserRepository userRepository,
             EmailVerificationTokenRepository emailVerificationTokenRepository,
             PasswordResetTokenRepository passwordResetTokenRepository,
+            EmailOtpCodeRepository emailOtpCodeRepository,
             RefreshTokenRepository refreshTokenRepository,
             PlatformTransactionManager transactionManager,
             @Value("${app.auth.cleanup-unverified-after-hours:24}") long cleanupUnverifiedAfterHours
@@ -42,6 +45,7 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
         this.userRepository = userRepository;
         this.emailVerificationTokenRepository = emailVerificationTokenRepository;
         this.passwordResetTokenRepository = passwordResetTokenRepository;
+        this.emailOtpCodeRepository = emailOtpCodeRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.cleanupUnverifiedAfterHours = cleanupUnverifiedAfterHours;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -56,6 +60,7 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
         transactionTemplate.executeWithoutResult(status -> {
             emailVerificationTokenRepository.deleteExpiredOrUsed(now);
             passwordResetTokenRepository.deleteExpiredOrUsed(now);
+            emailOtpCodeRepository.deleteExpiredOrUsed(now);
         });
 
         List<User> stale = userRepository.findByEmailVerifiedFalseAndRoleAndCreatedAtBefore(UserRole.CUSTOMER, cutoff);
@@ -76,6 +81,7 @@ public class AuthCleanupServiceImpl implements AuthCleanupService {
     private void deleteUser(User user, LocalDateTime now) {
         emailVerificationTokenRepository.deleteByUser(user);
         passwordResetTokenRepository.deleteByUser(user);
+        emailOtpCodeRepository.deleteByUser(user);
         refreshTokenRepository.revokeAllActiveByUser(user, now);
         refreshTokenRepository.deleteByUser(user);
         userRepository.delete(user);

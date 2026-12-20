@@ -13,6 +13,7 @@ import com.hotel.hotel_reservation_system.mapper.AuthMapper;
 import com.hotel.hotel_reservation_system.model.EmailVerificationToken;
 import com.hotel.hotel_reservation_system.model.PasswordResetToken;
 import com.hotel.hotel_reservation_system.model.User;
+import com.hotel.hotel_reservation_system.repository.EmailOtpCodeRepository;
 import com.hotel.hotel_reservation_system.repository.EmailVerificationTokenRepository;
 import com.hotel.hotel_reservation_system.repository.PasswordResetTokenRepository;
 import com.hotel.hotel_reservation_system.repository.RefreshTokenRepository;
@@ -47,6 +48,7 @@ class AuthServiceImplTest {
     @Mock private RefreshTokenRepository refreshTokenRepository;
     @Mock private EmailVerificationTokenRepository emailVerificationTokenRepository;
     @Mock private PasswordResetTokenRepository passwordResetTokenRepository;
+    @Mock private EmailOtpCodeRepository emailOtpCodeRepository;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private AuthenticationManager authenticationManager;
     @Mock private JwtService jwtService;
@@ -59,11 +61,13 @@ class AuthServiceImplTest {
     void setUp() {
         authService = new AuthServiceImpl(userRepository, refreshTokenRepository,
                 emailVerificationTokenRepository, passwordResetTokenRepository,
-                passwordEncoder, authenticationManager, jwtService, authMapper, emailService);
+                emailOtpCodeRepository, passwordEncoder, authenticationManager, jwtService, authMapper, emailService);
         ReflectionTestUtils.setField(authService, "accessTokenExpirationMs", 900000L);
         ReflectionTestUtils.setField(authService, "refreshTokenExpirationMs", 604800000L);
         ReflectionTestUtils.setField(authService, "emailVerificationExpirationMs", 86400000L);
         ReflectionTestUtils.setField(authService, "passwordResetExpirationMs", 900000L);
+        ReflectionTestUtils.setField(authService, "otpExpirationMs", 600000L);
+        ReflectionTestUtils.setField(authService, "otpMaxAttempts", 5);
         ReflectionTestUtils.setField(authService, "frontendBaseUrl", "http://localhost:3000");
     }
 
@@ -96,7 +100,7 @@ class AuthServiceImplTest {
         assertFalse(saved.isEmailVerified());
         assertTrue(saved.isActive());
         verify(emailVerificationTokenRepository).save(any(EmailVerificationToken.class));
-        verify(emailService).sendVerificationEmail(eq("test@example.com"), contains("/verify-email?token="));
+        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/verify-email?token="));
         assertEquals(UserRole.CUSTOMER, response.getRole());
     }
 
@@ -145,7 +149,7 @@ class AuthServiceImplTest {
         assertFalse(existing.isEmailVerified());
         verify(emailVerificationTokenRepository).deleteByUser(existing);
         verify(emailVerificationTokenRepository).save(any(EmailVerificationToken.class));
-        verify(emailService).sendVerificationEmail(eq("test@example.com"), contains("/verify-email?token="));
+        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/verify-email?token="));
         assertEquals(UserRole.CUSTOMER, response.getRole());
     }
 
@@ -229,7 +233,7 @@ class AuthServiceImplTest {
 
         assertDoesNotThrow(() -> authService.forgotPassword(request));
         verify(passwordResetTokenRepository, never()).save(any());
-        verify(emailService, never()).sendPasswordResetEmail(anyString(), anyString());
+        verify(emailService, never()).sendPasswordResetEmail(anyString(), anyString(), anyString());
     }
 
     @Test

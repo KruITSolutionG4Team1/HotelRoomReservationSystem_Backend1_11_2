@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.verify;
@@ -162,13 +163,13 @@ class AuthFlowIntegrationTest {
 
     private String lastVerificationToken(String email) {
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-        verify(emailService, atLeastOnce()).sendVerificationEmail(eq(email), captor.capture());
+        verify(emailService, atLeastOnce()).sendVerificationEmail(eq(email), anyString(), captor.capture());
         return tokenFrom(captor.getValue());
     }
 
     private String lastResetToken(String email) {
         ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
-        verify(emailService, atLeastOnce()).sendPasswordResetEmail(eq(email), captor.capture());
+        verify(emailService, atLeastOnce()).sendPasswordResetEmail(eq(email), anyString(), captor.capture());
         return tokenFrom(captor.getValue());
     }
 

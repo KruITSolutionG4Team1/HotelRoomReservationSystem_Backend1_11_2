@@ -4,9 +4,11 @@ import com.hotel.hotel_reservation_system.dto.request.auth.ForgotPasswordRequest
 import com.hotel.hotel_reservation_system.dto.request.auth.LoginRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.RefreshTokenRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.RegisterRequest;
+import com.hotel.hotel_reservation_system.dto.request.auth.RequestOtpRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.ResendVerificationRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.ResetPasswordRequest;
 import com.hotel.hotel_reservation_system.dto.request.auth.VerifyEmailRequest;
+import com.hotel.hotel_reservation_system.dto.request.auth.VerifyOtpRequest;
 import com.hotel.hotel_reservation_system.dto.response.auth.AuthUserResponse;
 import com.hotel.hotel_reservation_system.dto.response.auth.LoginResponse;
 import com.hotel.hotel_reservation_system.dto.response.auth.RegisterResponse;
@@ -16,10 +18,12 @@ import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
 import com.hotel.hotel_reservation_system.exception.UnauthorizedException;
 import com.hotel.hotel_reservation_system.mapper.AuthMapper;
+import com.hotel.hotel_reservation_system.model.EmailOtpCode;
 import com.hotel.hotel_reservation_system.model.EmailVerificationToken;
 import com.hotel.hotel_reservation_system.model.PasswordResetToken;
 import com.hotel.hotel_reservation_system.model.RefreshToken;
 import com.hotel.hotel_reservation_system.model.User;
+import com.hotel.hotel_reservation_system.repository.EmailOtpCodeRepository;
 import com.hotel.hotel_reservation_system.repository.EmailVerificationTokenRepository;
 import com.hotel.hotel_reservation_system.repository.PasswordResetTokenRepository;
 import com.hotel.hotel_reservation_system.repository.RefreshTokenRepository;
@@ -29,6 +33,8 @@ import com.hotel.hotel_reservation_system.security.JwtService;
 import com.hotel.hotel_reservation_system.service.AuthService;
 import com.hotel.hotel_reservation_system.service.EmailService;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,6 +52,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HexFormat;
@@ -55,10 +62,15 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
+    private static final Logger log = LoggerFactory.getLogger(AuthServiceImpl.class);
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final int OTP_CODE_LENGTH = 6;
+
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final EmailVerificationTokenRepository emailVerificationTokenRepository;
     private final PasswordResetTokenRepository passwordResetTokenRepository;
+    private final EmailOtpCodeRepository emailOtpCodeRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
@@ -73,6 +85,10 @@ public class AuthServiceImpl implements AuthService {
     private long emailVerificationExpirationMs;
     @Value("${app.auth.password-reset-expiration-ms:900000}")
     private long passwordResetExpirationMs;
+    @Value("${app.auth.otp.expiration-ms:600000}")
+    private long otpExpirationMs;
+    @Value("${app.auth.otp.max-attempts:5}")
+    private int otpMaxAttempts;
     @Value("${app.frontend.base-url:http://localhost:3000}")
     private String frontendBaseUrl;
 
@@ -231,9 +247,76 @@ public class AuthServiceImpl implements AuthService {
         token.setUsedAt(nowUtc());
         emailVerificationTokenRepository.markAllActiveUsedByUser(user, nowUtc());
 
+        boolean newlyVerified = false;
         if (!user.isEmailVerified()) {
             user.setEmailVerified(true);
             userRepository.save(user);
+            newlyVerified = true;
+        }
+        if (newlyVerified) {
+            sendWelcomeEmailSafely(user);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void requestOtp(RequestOtpRequest request) {
+        String email = normalizeEmail(request == null ? null : request.getEmail());
+        User user = userRepository.findByEmailIgnoreCase(email).orElse(null);
+        if (user == null || user.isEmailVerified() || !user.isActive()) {
+            return;
+        }
+        emailOtpCodeRepository.markAllActiveUsedByUser(user, nowUtc());
+        issueEmailOtp(user);
+    }
+
+    @Override
+    @Transactional(noRollbackFor = BadRequestException.class)
+    public void verifyOtp(VerifyOtpRequest request) {
+        String email = normalizeEmail(request == null ? null : request.getEmail());
+        String code = request == null || request.getCode() == null ? "" : request.getCode().trim();
+
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new BadRequestException("Invalid or expired OTP"));
+        if (user.isEmailVerified() || !user.isActive()) {
+            throw new BadRequestException("Invalid or expired OTP");
+        }
+
+        EmailOtpCode otp = emailOtpCodeRepository.findFirstByUserAndUsedFalseOrderByCreatedAtDesc(user)
+                .orElseThrow(() -> new BadRequestException("Invalid or expired OTP"));
+        if (otp.getExpiresAt().isBefore(nowUtc())) {
+            markOtpUsed(otp);
+            throw new BadRequestException("Invalid or expired OTP");
+        }
+        if (otp.getAttempts() >= otp.getMaxAttempts()) {
+            markOtpUsed(otp);
+            throw new BadRequestException("Invalid or expired OTP");
+        }
+
+        boolean matches = MessageDigest.isEqual(
+                otp.getCodeHash().getBytes(StandardCharsets.UTF_8),
+                hashToken(code).getBytes(StandardCharsets.UTF_8));
+        if (!matches) {
+            otp.setAttempts(otp.getAttempts() + 1);
+            if (otp.getAttempts() >= otp.getMaxAttempts()) {
+                otp.setUsed(true);
+                otp.setUsedAt(nowUtc());
+            }
+            emailOtpCodeRepository.save(otp);
+            throw new BadRequestException("Invalid or expired OTP");
+        }
+
+        markOtpUsed(otp);
+        emailOtpCodeRepository.markAllActiveUsedByUser(user, nowUtc());
+
+        boolean newlyVerified = false;
+        if (!user.isEmailVerified()) {
+            user.setEmailVerified(true);
+            userRepository.save(user);
+            newlyVerified = true;
+        }
+        if (newlyVerified) {
+            sendWelcomeEmailSafely(user);
         }
     }
 
@@ -283,6 +366,12 @@ public class AuthServiceImpl implements AuthService {
         passwordResetTokenRepository.save(token);
         passwordResetTokenRepository.markAllActiveUsedByUser(user, nowUtc());
         refreshTokenRepository.revokeAllActiveByUser(user, nowUtc());
+
+        try {
+            emailService.sendPasswordResetConfirmationEmail(user.getEmail(), user.getFullName());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to send password reset confirmation email for user {}", user.getId());
+        }
     }
 
     private void issueEmailVerification(User user) {
@@ -296,7 +385,26 @@ public class AuthServiceImpl implements AuthService {
 
         String link = frontendBaseUrl + "/verify-email?token=" + rawToken;
         try {
-            emailService.sendVerificationEmail(user.getEmail(), link);
+            emailService.sendVerificationEmail(user.getEmail(), user.getFullName(), link);
+        } catch (RuntimeException ex) {
+            throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send verification email. Please try again.");
+        }
+    }
+
+    private void issueEmailOtp(User user) {
+        String code = generateOtpCode();
+        EmailOtpCode otp = new EmailOtpCode();
+        otp.setUser(user);
+        otp.setCodeHash(hashToken(code));
+        otp.setExpiresAt(nowUtc().plusSeconds(otpExpirationMs / 1000));
+        otp.setAttempts(0);
+        otp.setMaxAttempts(otpMaxAttempts);
+        otp.setUsed(false);
+        emailOtpCodeRepository.save(otp);
+
+        int expirationMinutes = (int) Math.max(1, otpExpirationMs / 60_000);
+        try {
+            emailService.sendOtpVerificationEmail(user.getEmail(), user.getFullName(), code, expirationMinutes);
         } catch (RuntimeException ex) {
             throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send verification email. Please try again.");
         }
@@ -313,10 +421,29 @@ public class AuthServiceImpl implements AuthService {
 
         String link = frontendBaseUrl + "/reset-password?token=" + rawToken;
         try {
-            emailService.sendPasswordResetEmail(user.getEmail(), link);
+            emailService.sendPasswordResetEmail(user.getEmail(), user.getFullName(), link);
         } catch (RuntimeException ex) {
             throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send password reset email. Please try again.");
         }
+    }
+
+    private void sendWelcomeEmailSafely(User user) {
+        try {
+            emailService.sendWelcomeEmail(user.getEmail(), user.getFullName());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to send welcome email for user {}", user.getId());
+        }
+    }
+
+    private void markOtpUsed(EmailOtpCode otp) {
+        otp.setUsed(true);
+        otp.setUsedAt(nowUtc());
+        emailOtpCodeRepository.save(otp);
+    }
+
+    private String generateOtpCode() {
+        int value = SECURE_RANDOM.nextInt((int) Math.pow(10, OTP_CODE_LENGTH));
+        return String.format("%0" + OTP_CODE_LENGTH + "d", value);
     }
 
     private String issueRefreshToken(User user) {

@@ -111,6 +111,46 @@ class AuthControllerTest {
     }
 
     @Test
+    void requestOtpReturnsGenericAntiEnumerationMessage() throws Exception {
+        doNothing().when(authRateLimiter).check(any(), any());
+
+        mockMvc.perform(post("/api/v1/auth/request-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"test@example.com\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value(
+                        "If the account exists, a verification code has been sent"));
+
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(authRateLimiter).check(eq("request-otp"), keyCaptor.capture());
+        assertTrue(keyCaptor.getValue().endsWith(":test@example.com"));
+        verify(authService).requestOtp(any());
+    }
+
+    @Test
+    void verifyOtpReturnsContract() throws Exception {
+        doNothing().when(authRateLimiter).check(any(), any());
+
+        mockMvc.perform(post("/api/v1/auth/verify-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"test@example.com\",\"code\":\"123456\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.message").value("Email verified"));
+
+        verify(authService).verifyOtp(any());
+    }
+
+    @Test
+    void verifyOtpRejectsMalformedCode() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/verify-otp")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"test@example.com\",\"code\":\"abc\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void rateLimitKeyIgnoresSpoofedForwardedForPrefix() throws Exception {
         doNothing().when(authRateLimiter).check(any(), any());
         RegisterRequest request = new RegisterRequest();

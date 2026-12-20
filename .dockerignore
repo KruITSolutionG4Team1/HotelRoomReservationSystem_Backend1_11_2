@@ -20,6 +20,8 @@ README.md
 HELP.md
 run-dev.sh
 agent.md
+AGENT_GUIDE.md
+MAILGUN_SETUP.md
 
 *.iml
 *.ipr
