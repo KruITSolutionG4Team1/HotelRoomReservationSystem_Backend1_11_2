@@ -32,6 +32,7 @@ import java.time.ZoneOffset;
 import java.util.HexFormat;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -125,7 +126,7 @@ class AuthOtpServiceTest {
     }
 
     @Test
-    void requestOtpMapsEmailFailureToServiceUnavailable() {
+    void requestOtpDoesNotFailWhenEmailSendFails() {
         User user = unverifiedUser();
         when(userRepository.findByEmailIgnoreCase("user@example.com")).thenReturn(Optional.of(user));
         when(emailOtpCodeRepository.save(any(EmailOtpCode.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -134,7 +135,8 @@ class AuthOtpServiceTest {
 
         RequestOtpRequest request = new RequestOtpRequest();
         request.setEmail("user@example.com");
-        assertThrows(ServiceUnavailableException.class, () -> authService.requestOtp(request));
+        assertDoesNotThrow(() -> authService.requestOtp(request));
+        verify(emailOtpCodeRepository).save(any(EmailOtpCode.class));
     }
 
     @Test

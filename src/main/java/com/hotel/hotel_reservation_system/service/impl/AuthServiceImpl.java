@@ -112,7 +112,7 @@ public class AuthServiceImpl implements AuthService {
             existing.setEmailVerified(false);
             User saved = userRepository.save(existing);
             emailVerificationTokenRepository.deleteByUser(saved);
-            issueEmailVerification(saved);
+            issueEmailVerificationSafely(saved);
             return authMapper.toRegisterResponse(saved, "Registration successful. Please verify your email.");
         }
 
@@ -126,7 +126,7 @@ public class AuthServiceImpl implements AuthService {
         user.setEmailVerified(false);
 
         User saved = userRepository.save(user);
-        issueEmailVerification(saved);
+        issueEmailVerificationSafely(saved);
         return authMapper.toRegisterResponse(saved, "Registration successful. Please verify your email.");
     }
 
@@ -267,7 +267,7 @@ public class AuthServiceImpl implements AuthService {
             return;
         }
         emailOtpCodeRepository.markAllActiveUsedByUser(user, nowUtc());
-        issueEmailOtp(user);
+        issueEmailOtpSafely(user);
     }
 
     @Override
@@ -329,7 +329,7 @@ public class AuthServiceImpl implements AuthService {
             return;
         }
         emailVerificationTokenRepository.markAllActiveUsedByUser(user, nowUtc());
-        issueEmailVerification(user);
+        issueEmailVerificationSafely(user);
     }
 
     @Override
@@ -341,7 +341,7 @@ public class AuthServiceImpl implements AuthService {
             return;
         }
         passwordResetTokenRepository.markAllActiveUsedByUser(user, nowUtc());
-        issuePasswordReset(user);
+        issuePasswordResetSafely(user);
     }
 
     @Override
@@ -374,6 +374,30 @@ public class AuthServiceImpl implements AuthService {
         }
     }
 
+    private void issueEmailVerificationSafely(User user) {
+        try {
+            issueEmailVerification(user);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to issue verification email for user {}", user.getId(), ex);
+        }
+    }
+
+    private void issueEmailOtpSafely(User user) {
+        try {
+            issueEmailOtp(user);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to issue verification OTP for user {}", user.getId(), ex);
+        }
+    }
+
+    private void issuePasswordResetSafely(User user) {
+        try {
+            issuePasswordReset(user);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to issue password reset email for user {}", user.getId(), ex);
+        }
+    }
+
     private void issueEmailVerification(User user) {
         String rawToken = generateRawToken();
         EmailVerificationToken token = new EmailVerificationToken();
@@ -384,11 +408,7 @@ public class AuthServiceImpl implements AuthService {
         emailVerificationTokenRepository.save(token);
 
         String link = frontendBaseUrl + "/verify-email?token=" + rawToken;
-        try {
-            emailService.sendVerificationEmail(user.getEmail(), user.getFullName(), link);
-        } catch (RuntimeException ex) {
-            throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send verification email. Please try again.");
-        }
+        emailService.sendVerificationEmail(user.getEmail(), user.getFullName(), link);
     }
 
     private void issueEmailOtp(User user) {
@@ -403,11 +423,7 @@ public class AuthServiceImpl implements AuthService {
         emailOtpCodeRepository.save(otp);
 
         int expirationMinutes = (int) Math.max(1, otpExpirationMs / 60_000);
-        try {
-            emailService.sendOtpVerificationEmail(user.getEmail(), user.getFullName(), code, expirationMinutes);
-        } catch (RuntimeException ex) {
-            throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send verification email. Please try again.");
-        }
+        emailService.sendOtpVerificationEmail(user.getEmail(), user.getFullName(), code, expirationMinutes);
     }
 
     private void issuePasswordReset(User user) {
@@ -420,11 +436,7 @@ public class AuthServiceImpl implements AuthService {
         passwordResetTokenRepository.save(token);
 
         String link = frontendBaseUrl + "/reset-password?token=" + rawToken;
-        try {
-            emailService.sendPasswordResetEmail(user.getEmail(), user.getFullName(), link);
-        } catch (RuntimeException ex) {
-            throw new com.hotel.hotel_reservation_system.exception.ServiceUnavailableException("Unable to send password reset email. Please try again.");
-        }
+        emailService.sendPasswordResetEmail(user.getEmail(), user.getFullName(), link);
     }
 
     private void sendWelcomeEmailSafely(User user) {

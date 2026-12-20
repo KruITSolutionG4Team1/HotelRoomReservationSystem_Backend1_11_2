@@ -59,6 +59,7 @@ public class MailgunClient {
     @PostConstruct
     void validateConfiguration() {
         if (!properties.isEnabled()) {
+            log.info("Mailgun email sending is disabled");
             return;
         }
         List<String> missing = new ArrayList<>();
@@ -66,9 +67,7 @@ public class MailgunClient {
         if (isBlank(properties.getDomain())) missing.add("MAILGUN_DOMAIN (mailgun.domain)");
         if (isBlank(properties.getFrom())) missing.add("MAILGUN_FROM (mailgun.from)");
         if (!missing.isEmpty()) {
-            throw new IllegalStateException(
-                    "Mailgun email sending is enabled but the following configuration is missing: "
-                            + String.join(", ", missing));
+            log.warn("Mailgun email sending is enabled but missing configuration: {}. Emails will fail until configured.", String.join(", ", missing));
         }
     }
 
