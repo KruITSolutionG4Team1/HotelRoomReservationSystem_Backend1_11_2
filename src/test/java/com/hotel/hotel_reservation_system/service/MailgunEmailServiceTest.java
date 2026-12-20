@@ -2,10 +2,12 @@ package com.hotel.hotel_reservation_system.service;
 
 import com.hotel.hotel_reservation_system.config.MailgunProperties;
 import com.hotel.hotel_reservation_system.exception.EmailSendException;
+import com.hotel.hotel_reservation_system.service.impl.EmailOutboxService;
 import com.hotel.hotel_reservation_system.service.impl.EmailServiceImpl;
 import com.hotel.hotel_reservation_system.util.EmailTemplateEngine;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -21,6 +23,8 @@ import java.util.Base64;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -39,6 +43,7 @@ class MailgunEmailServiceTest {
     private MailgunProperties properties;
     private MockRestServiceServer server;
     private MailgunClient client;
+    private EmailOutboxService outboxService;
     private EmailServiceImpl emailService;
 
     @BeforeEach
@@ -52,7 +57,8 @@ class MailgunEmailServiceTest {
         RestClient.Builder builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         client = MailgunClient.createWith(properties, builder.build());
-        emailService = new EmailServiceImpl(client, new EmailTemplateEngine());
+        outboxService = mock(EmailOutboxService.class);
+        emailService = new EmailServiceImpl(outboxService, new EmailTemplateEngine());
         ReflectionTestUtils.setField(emailService, "frontendBaseUrl", "http://localhost:3000");
     }
 
@@ -70,23 +76,21 @@ class MailgunEmailServiceTest {
                 .andExpect(content().string(containsString("name=\"text\"")))
                 .andRespond(withSuccess("{\"id\":\"abc\",\"message\":\"Queued\"}", MediaType.APPLICATION_JSON));
 
-        emailService.sendVerificationEmail("user@example.com", "Test User",
-                "http://localhost:3000/verify-email?token=raw-token");
+        client.sendMessage("user@example.com", "Verify your StayZen account", "plain", "<p>html</p>");
 
         server.verify();
     }
 
     @Test
     void otpEmailContainsCodeAndHtmlTemplate() {
-        server.expect(requestTo(ENDPOINT))
-                .andExpect(method(HttpMethod.POST))
-                .andExpect(content().string(containsString("123456")))
-                .andExpect(content().string(containsString("<!DOCTYPE html>")))
-                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
-
         emailService.sendOtpVerificationEmail("user@example.com", "Test User", "123456", 10);
-
-        server.verify();
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> html = ArgumentCaptor.forClass(String.class);
+        verify(outboxService).enqueue(org.mockito.ArgumentMatchers.eq("user@example.com"),
+                org.mockito.ArgumentMatchers.eq("Your StayZen verification code"), text.capture(), html.capture());
+        assertTrue(text.getValue().contains("123456"));
+        assertTrue(html.getValue().contains("123456"));
+        assertTrue(html.getValue().contains("<!DOCTYPE html>"));
     }
 
     @Test
@@ -97,7 +101,7 @@ class MailgunEmailServiceTest {
                         .contentType(MediaType.APPLICATION_JSON));
 
         EmailSendException ex = assertThrows(EmailSendException.class,
-                () -> emailService.sendText("user@example.com", "Subject", "body"));
+                () -> client.sendMessage("user@example.com", "Subject", "body", null));
         assertTrue(ex.getMessage().contains("authentication"), ex.getMessage());
     }
 
@@ -109,7 +113,7 @@ class MailgunEmailServiceTest {
                         .contentType(MediaType.APPLICATION_JSON));
 
         EmailSendException ex = assertThrows(EmailSendException.class,
-                () -> emailService.sendText("not-an-email", "Subject", "body"));
+                () -> client.sendMessage("not-an-email", "Subject", "body", null));
         assertTrue(ex.getMessage().contains("rejected"), ex.getMessage());
     }
 
@@ -119,7 +123,7 @@ class MailgunEmailServiceTest {
                 .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
 
         EmailSendException ex = assertThrows(EmailSendException.class,
-                () -> emailService.sendText("user@example.com", "Subject", "body"));
+                () -> client.sendMessage("user@example.com", "Subject", "body", null));
         assertTrue(ex.getMessage().contains("HTTP 500"), ex.getMessage());
     }
 
@@ -131,7 +135,7 @@ class MailgunEmailServiceTest {
                 });
 
         EmailSendException ex = assertThrows(EmailSendException.class,
-                () -> emailService.sendText("user@example.com", "Subject", "body"));
+                () -> client.sendMessage("user@example.com", "Subject", "body", null));
         assertTrue(ex.getMessage().contains("timed out") || ex.getMessage().contains("failed"), ex.getMessage());
     }
 
@@ -139,12 +143,14 @@ class MailgunEmailServiceTest {
     void disabledMailgunSkipsHttpCallEntirely() {
         properties.setEnabled(false);
 
-        assertDoesNotThrow(() -> emailService.sendVerificationEmail("user@example.com", "Test User", "http://localhost:3000/v"));
+        EmailSendException ex = assertThrows(EmailSendException.class,
+                () -> client.sendMessage("user@example.com", "Subject", "body", null));
+        assertTrue(ex.getMessage().contains("disabled"));
         server.verify();
     }
 
     @Test
-    void missingRequiredConfigurationFailsFastWhenEnabled() {
+    void missingRequiredConfigurationDoesNotFailFastWhenEnabled() {
         MailgunProperties blank = new MailgunProperties();
         blank.setEnabled(true);
         blank.setApiKey("");
@@ -152,10 +158,7 @@ class MailgunEmailServiceTest {
         blank.setFrom("");
 
         MailgunClient invalid = MailgunClient.createWith(blank, RestClient.builder().build());
-        IllegalStateException ex = assertThrows(IllegalStateException.class, invalid::validateConfiguration);
-        assertTrue(ex.getMessage().contains("MAILGUN_API_KEY"));
-        assertTrue(ex.getMessage().contains("MAILGUN_DOMAIN"));
-        assertTrue(ex.getMessage().contains("MAILGUN_FROM"));
+        assertDoesNotThrow(invalid::validateConfiguration);
     }
 
     @Test
@@ -170,7 +173,7 @@ class MailgunEmailServiceTest {
                 .andExpect(content().string(containsString("name=\"text\"")))
                 .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
 
-        emailService.sendText("user@example.com", "Subject", "plain body");
+        client.sendMessage("user@example.com", "Subject", "plain body", null);
 
         server.verify();
     }

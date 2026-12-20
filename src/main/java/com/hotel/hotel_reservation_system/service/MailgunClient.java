@@ -62,13 +62,22 @@ public class MailgunClient {
             log.info("Mailgun email sending is disabled");
             return;
         }
+        List<String> missing = missingConfiguration();
+        if (!missing.isEmpty()) {
+            log.warn("Mailgun email sending is enabled but missing configuration: {}. Emails will fail until configured.", String.join(", ", missing));
+        }
+    }
+
+    public boolean isConfigured() {
+        return properties.isEnabled() && missingConfiguration().isEmpty();
+    }
+
+    private List<String> missingConfiguration() {
         List<String> missing = new ArrayList<>();
         if (isBlank(properties.getApiKey())) missing.add("MAILGUN_API_KEY (mailgun.api-key)");
         if (isBlank(properties.getDomain())) missing.add("MAILGUN_DOMAIN (mailgun.domain)");
         if (isBlank(properties.getFrom())) missing.add("MAILGUN_FROM (mailgun.from)");
-        if (!missing.isEmpty()) {
-            log.warn("Mailgun email sending is enabled but missing configuration: {}. Emails will fail until configured.", String.join(", ", missing));
-        }
+        return missing;
     }
 
     /**
@@ -84,8 +93,7 @@ public class MailgunClient {
             throw new EmailSendException("Recipient email address is required");
         }
         if (!properties.isEnabled()) {
-            log.info("Mailgun is disabled; skipping email '{}'", subject);
-            return;
+            throw new EmailSendException("Mailgun is disabled");
         }
 
         MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();

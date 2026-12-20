@@ -1,7 +1,6 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
 import com.hotel.hotel_reservation_system.service.EmailService;
-import com.hotel.hotel_reservation_system.service.MailgunClient;
 import com.hotel.hotel_reservation_system.util.EmailTemplateEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -16,7 +15,7 @@ public class EmailServiceImpl implements EmailService {
 
     private static final String APP_NAME = "StayZen";
 
-    private final MailgunClient mailgunClient;
+    private final EmailOutboxService emailOutboxService;
     private final EmailTemplateEngine templateEngine;
 
     @Value("${app.frontend.base-url:http://localhost:3000}")
@@ -36,7 +35,7 @@ public class EmailServiceImpl implements EmailService {
                 + "Verify your " + APP_NAME + " account by opening this link: " + verificationLink
                 + "\n\nThis link expires in 24 hours. If you did not create an account, you can ignore this email."
                 + "\n\n— " + APP_NAME;
-        mailgunClient.sendMessage(to, "Verify your " + APP_NAME + " account", text, html);
+        emailOutboxService.enqueue(to, "Verify your " + APP_NAME + " account", text, html);
     }
 
     @Override
@@ -54,7 +53,7 @@ public class EmailServiceImpl implements EmailService {
                 + "\n\nIt expires in " + expirationMinutes + " minutes. Do not share this code with anyone."
                 + "\n\nIf you did not request this code, you can ignore this email."
                 + "\n\n— " + APP_NAME;
-        mailgunClient.sendMessage(to, "Your " + APP_NAME + " verification code", text, html);
+        emailOutboxService.enqueue(to, "Your " + APP_NAME + " verification code", text, html);
     }
 
     @Override
@@ -71,7 +70,7 @@ public class EmailServiceImpl implements EmailService {
                 + "Reset your " + APP_NAME + " password by opening this link: " + resetLink
                 + "\n\nThis link expires in 15 minutes. If you did not request a password reset, you can ignore this email."
                 + "\n\n— " + APP_NAME;
-        mailgunClient.sendMessage(to, "Reset your " + APP_NAME + " password", text, html);
+        emailOutboxService.enqueue(to, "Reset your " + APP_NAME + " password", text, html);
     }
 
     @Override
@@ -86,7 +85,7 @@ public class EmailServiceImpl implements EmailService {
                 + "Your " + APP_NAME + " password has been changed successfully."
                 + "\n\nIf you did not perform this change, contact support immediately."
                 + "\n\n— " + APP_NAME;
-        mailgunClient.sendMessage(to, "Your " + APP_NAME + " password was changed", text, html);
+        emailOutboxService.enqueue(to, "Your " + APP_NAME + " password was changed", text, html);
     }
 
     @Override
@@ -103,17 +102,17 @@ public class EmailServiceImpl implements EmailService {
                 + "Welcome to " + APP_NAME + "! Your email is verified and your account is ready."
                 + "\n\nSign in here: " + loginUrl
                 + "\n\n— " + APP_NAME;
-        mailgunClient.sendMessage(to, "Welcome to " + APP_NAME + "!", text, html);
+        emailOutboxService.enqueue(to, "Welcome to " + APP_NAME + "!", text, html);
     }
 
     @Override
     public void sendText(String to, String subject, String text) {
-        mailgunClient.sendMessage(to, subject, text, null);
+        emailOutboxService.enqueue(to, subject, text, null);
     }
 
     @Override
     public void sendHtml(String to, String subject, String html) {
-        mailgunClient.sendMessage(to, subject, null, html);
+        emailOutboxService.enqueue(to, subject, null, html);
     }
 
     private static String normalizeName(String name) {
