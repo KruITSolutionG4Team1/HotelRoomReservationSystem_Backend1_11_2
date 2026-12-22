@@ -6,6 +6,11 @@ import com.hotel.hotel_reservation_system.dto.response.common.ApiResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskReservationSearchRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import com.hotel.hotel_reservation_system.service.ReservationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -48,6 +53,13 @@ public class ReservationController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Reservation created", reservationService.create(request)));
+    }
+
+    @Operation(summary = "Search reservations for front desk")
+    @GetMapping
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<FrontDeskReservationSummaryResponse>> searchFrontDesk(@Valid @ModelAttribute FrontDeskReservationSearchRequest request) {
+        return ApiResponse.success(reservationService.searchFrontDesk(request));
     }
 
     @Operation(summary = "Get reservation detail by booking reference")

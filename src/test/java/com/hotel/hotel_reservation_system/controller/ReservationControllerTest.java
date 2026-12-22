@@ -9,6 +9,8 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdow
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.exception.GlobalExceptionHandler;
 import com.hotel.hotel_reservation_system.security.JwtAuthenticationFilter;
@@ -25,10 +27,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -203,5 +207,32 @@ class ReservationControllerTest {
                 .totalAmount(new BigDecimal("220.00"))
                 .currency("USD")
                 .build();
+    }
+
+
+    @Test
+    void searchReturnsPagedReservations() throws Exception {
+        when(reservationService.searchFrontDesk(any())).thenReturn(PageResponse.from(
+                new org.springframework.data.domain.PageImpl<>(
+                        List.of(FrontDeskReservationSummaryResponse.builder()
+                                .bookingReference("RS-20261215-ABC12345")
+                                .status(ReservationStatus.CONFIRMED)
+                                .primaryGuestName("Jane Doe")
+                                .build()),
+                        org.springframework.data.domain.PageRequest.of(0, 20),
+                        1
+                )
+        ));
+
+        mockMvc.perform(get("/api/v1/reservations")
+                        .param("bookingReference", "RS-20261215")
+                        .param("status", "CONFIRMED")
+                        .param("guestName", "Jane"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.items[0].bookingReference").value("RS-20261215-ABC12345"))
+                .andExpect(jsonPath("$.data.items[0].primaryGuestName").value("Jane Doe"));
+
+        verify(reservationService).searchFrontDesk(any());
     }
 }

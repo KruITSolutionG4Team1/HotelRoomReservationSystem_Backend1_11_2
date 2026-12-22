@@ -7,10 +7,16 @@ import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationQuo
 import com.hotel.hotel_reservation_system.dto.response.availability.AvailabilityInfoResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdownResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskReservationSearchRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
+import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
+import com.hotel.hotel_reservation_system.exception.ForbiddenException;
 import com.hotel.hotel_reservation_system.mapper.ReservationMapper;
+import com.hotel.hotel_reservation_system.model.ReservationGuest;
 import com.hotel.hotel_reservation_system.model.Guest;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.RoomType;
@@ -34,8 +40,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -292,5 +304,56 @@ class ReservationServiceImplTest {
                 .totalAmount(new BigDecimal("220.00"))
                 .currency("USD")
                 .build();
+    }
+
+
+    @Test
+    void searchFrontDeskReturnsMappedPageForStaff() {
+        FrontDeskReservationSearchRequest request = new FrontDeskReservationSearchRequest();
+        request.setBookingReference("RS-1");
+        request.setStatus(ReservationStatus.CONFIRMED);
+
+        User staff = new User();
+        staff.setId(99L);
+        staff.setEmail("frontdesk@example.com");
+        staff.setRole(UserRole.STAFF);
+        staff.setStaffDuty(StaffDuty.FRONT_DESK);
+
+        Reservation reservation = reservation();
+        reservation.setId(10L);
+        Guest guest = new Guest();
+        guest.setId(11L);
+        guest.setFullName("Jane Doe");
+        ReservationGuest rg = new ReservationGuest();
+        rg.setReservation(reservation);
+        rg.setGuest(guest);
+        rg.setIsPrimary(true);
+
+        FrontDeskReservationSummaryResponse summary = FrontDeskReservationSummaryResponse.builder()
+                .bookingReference("RS-TEST")
+                .status(ReservationStatus.CONFIRMED)
+                .primaryGuestName("Jane Doe")
+                .build();
+        Page<Reservation> page = new PageImpl<>(List.of(reservation), request.toPageable(), 1);
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff)));
+        when(reservationRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(page);
+        when(reservationGuestRepository.findPrimaryByReservationIds(List.of(10L))).thenReturn(List.of(rg));
+        when(reservationMapper.toFrontDeskSummary(reservation, guest)).thenReturn(summary);
+
+        PageResponse<FrontDeskReservationSummaryResponse> result = reservationService.searchFrontDesk(request);
+
+        assertEquals(1, result.getTotalItems());
+        assertEquals("RS-TEST", result.getItems().get(0).getBookingReference());
+        assertEquals("Jane Doe", result.getItems().get(0).getPrimaryGuestName());
+    }
+
+    @Test
+    void searchFrontDeskRejectsCustomer() {
+        FrontDeskReservationSearchRequest request = new FrontDeskReservationSearchRequest();
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(customer())));
+
+        assertThrows(ForbiddenException.class, () -> reservationService.searchFrontDesk(request));
+        verify(reservationRepository, never()).findAll(any(Specification.class), any(Pageable.class));
     }
 }

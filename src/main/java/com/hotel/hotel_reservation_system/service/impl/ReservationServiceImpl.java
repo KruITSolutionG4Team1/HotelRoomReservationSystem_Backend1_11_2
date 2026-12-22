@@ -9,6 +9,10 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDe
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskReservationSearchRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
@@ -42,8 +46,13 @@ import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.ReservationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -51,8 +60,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -129,6 +141,20 @@ public class ReservationServiceImpl implements ReservationService {
         validateGuestRequest(guestRequest);
 
         return createReservation(request, principal.getId(), guestRequest, request.getIdempotencyKey());
+    }
+
+    @Override
+    public PageResponse<FrontDeskReservationSummaryResponse> searchFrontDesk(FrontDeskReservationSearchRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+        Specification<Reservation> spec = buildFrontDeskSearchSpecification(request);
+        Page<Reservation> page = reservationRepository.findAll(spec, request.toPageable());
+        List<Long> ids = page.getContent().stream().map(Reservation::getId).toList();
+        java.util.Map<Long, Guest> primaryGuests = ids.isEmpty()
+                ? java.util.Map.of()
+                : reservationGuestRepository.findPrimaryByReservationIds(ids).stream()
+                    .collect(java.util.stream.Collectors.toMap(rg -> rg.getReservation().getId(), ReservationGuest::getGuest, (a, b) -> a));
+        return PageResponse.from(page, reservation -> reservationMapper.toFrontDeskSummary(reservation, primaryGuests.get(reservation.getId())));
     }
 
     @Override
@@ -489,6 +515,42 @@ public class ReservationServiceImpl implements ReservationService {
             return;
         }
         throw new ForbiddenException("You cannot modify this reservation");
+    }
+
+    private Specification<Reservation> buildFrontDeskSearchSpecification(FrontDeskReservationSearchRequest request) {
+        return (root, query, cb) -> {
+            query.distinct(true);
+            List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            if (StringUtils.hasText(request.getBookingReference())) {
+                predicates.add(cb.like(cb.lower(root.get("bookingReference")), "%" + request.getBookingReference().trim().toLowerCase(Locale.ROOT) + "%"));
+            }
+            if (request.getStatus() != null) {
+                predicates.add(cb.equal(root.get("status"), request.getStatus()));
+            }
+            if (request.getCheckInDate() != null) {
+                predicates.add(cb.equal(root.get("checkInDate"), request.getCheckInDate()));
+            }
+            if (request.getCheckOutDate() != null) {
+                predicates.add(cb.equal(root.get("checkOutDate"), request.getCheckOutDate()));
+            }
+            boolean needGuestJoin = StringUtils.hasText(request.getGuestName()) || StringUtils.hasText(request.getContact());
+            if (needGuestJoin) {
+                Join<Object, Object> reservationGuest = root.join("reservationGuests", JoinType.LEFT);
+                Join<Object, Object> guest = reservationGuest.join("guest", JoinType.LEFT);
+                predicates.add(cb.isTrue(reservationGuest.get("isPrimary")));
+                if (StringUtils.hasText(request.getGuestName())) {
+                    predicates.add(cb.like(cb.lower(guest.get("fullName")), "%" + request.getGuestName().trim().toLowerCase(Locale.ROOT) + "%"));
+                }
+                if (StringUtils.hasText(request.getContact())) {
+                    String like = "%" + request.getContact().trim().toLowerCase(Locale.ROOT) + "%";
+                    predicates.add(cb.or(
+                            cb.like(cb.lower(guest.get("email")), like),
+                            cb.like(cb.lower(guest.get("phone")), like)
+                    ));
+                }
+            }
+            return cb.and(predicates.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        };
     }
 
     private boolean isOwner(Reservation reservation, CustomUserDetails principal) {

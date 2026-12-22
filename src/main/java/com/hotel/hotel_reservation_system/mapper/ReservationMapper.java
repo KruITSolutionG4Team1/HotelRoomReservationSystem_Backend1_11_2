@@ -9,6 +9,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGu
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationPaymentSummaryResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationTimelineResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.model.Guest;
@@ -213,6 +214,24 @@ public class ReservationMapper {
                 .createdAt(reservation.getCreatedAt())
                 .updatedAt(reservation.getUpdatedAt())
                 .timeline(history.stream().map(this::toTimelineResponse).toList())
+                .build();
+    }
+
+    public FrontDeskReservationSummaryResponse toFrontDeskSummary(Reservation reservation, Guest primaryGuest) {
+        return FrontDeskReservationSummaryResponse.builder()
+                .bookingReference(reservation.getBookingReference())
+                .status(reservation.getStatus())
+                .source(reservation.getSource())
+                .roomTypeId(reservation.getRoomType().getId())
+                .roomTypeName(reservation.getRoomType().getName())
+                .checkInDate(reservation.getCheckInDate())
+                .checkOutDate(reservation.getCheckOutDate())
+                .roomQuantity(reservation.getRoomQuantity())
+                .guestCount(reservation.getGuestCount())
+                .primaryGuestName(primaryGuest == null ? null : primaryGuest.getFullName())
+                .primaryGuestEmail(primaryGuest == null ? null : primaryGuest.getEmail())
+                .primaryGuestPhone(primaryGuest == null ? null : primaryGuest.getPhone())
+                .createdAt(reservation.getCreatedAt())
                 .build();
     }
 }

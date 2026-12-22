@@ -6,11 +6,17 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDe
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskReservationSearchRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+
 public interface ReservationService {
 
     ReservationQuoteResponse quote(ReservationQuoteRequest request);
 
     ReservationResponse create(CreateReservationRequest request);
+
+    PageResponse<FrontDeskReservationSummaryResponse> searchFrontDesk(FrontDeskReservationSearchRequest request);
 
     ReservationDetailResponse findByReference(String bookingReference);
 
