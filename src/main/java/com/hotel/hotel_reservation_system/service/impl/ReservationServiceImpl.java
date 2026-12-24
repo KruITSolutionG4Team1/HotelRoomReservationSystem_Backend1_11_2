@@ -392,6 +392,7 @@ public class ReservationServiceImpl implements ReservationService {
                 requireUser(principal.getId()),
                 "Reservation canceled"
         );
+        releaseStayIfNotCheckedIn(reservation);
         notifyCustomer(reservation, NotificationType.RESERVATION, "Reservation canceled",
                 "Reservation " + reservation.getBookingReference() + " was canceled.");
         return toDetailResponse(reservation);
@@ -669,6 +670,12 @@ public class ReservationServiceImpl implements ReservationService {
                 "RESERVATION",
                 reservation.getId()
         );
+    }
+
+    private void releaseStayIfNotCheckedIn(Reservation reservation) {
+        stayRepository.findByReservationId(reservation.getId())
+                .filter(stay -> stay.getActualCheckIn() == null)
+                .ifPresent(stayRepository::delete);
     }
 
     private void applyTransition(

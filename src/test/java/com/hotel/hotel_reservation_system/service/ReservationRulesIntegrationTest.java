@@ -2,6 +2,7 @@ package com.hotel.hotel_reservation_system.service;
 
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.UpdateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
@@ -75,6 +76,8 @@ class ReservationRulesIntegrationTest {
 
     @Autowired
     private ReservationService reservationService;
+    @Autowired
+    private CustomerReservationService customerReservationService;
     @Autowired
     private AvailabilityService availabilityService;
     @Autowired
@@ -258,6 +261,40 @@ class ReservationRulesIntegrationTest {
 
         assertThat(canceled.getStatus()).isEqualTo(ReservationStatus.CANCELED);
         assertThat(canceled.getTimeline()).last().extracting("status").isEqualTo(ReservationStatus.CANCELED);
+    }
+
+    @Test
+    void modificationRechecksAvailabilityAndRejectsOverlappingDates() {
+        User customer = customer();
+        User other = customer();
+        RoomType roomType = roomType(2);
+        room(roomType, RoomStatus.READY);
+        LocalDate base = LocalDate.now(ZoneOffset.UTC).plusDays(40);
+
+        saveReservation(other, roomType, base, base.plusDays(3), ReservationStatus.CONFIRMED, null);
+        Reservation target = saveReservation(
+                customer,
+                roomType,
+                base.plusDays(10),
+                base.plusDays(12),
+                ReservationStatus.CONFIRMED,
+                null
+        );
+
+        authenticate(customer);
+        UpdateReservationRequest request = new UpdateReservationRequest();
+        request.setCheckInDate(base);
+        request.setCheckOutDate(base.plusDays(3));
+        request.setAdults(1);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+
+        assertThatThrownBy(() -> customerReservationService.modifyReservation(target.getBookingReference(), request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Not enough rooms available");
+
+        assertThat(reservationRepository.findByBookingReference(target.getBookingReference()).orElseThrow().getCheckInDate())
+                .isEqualTo(base.plusDays(10));
     }
 
     @Test

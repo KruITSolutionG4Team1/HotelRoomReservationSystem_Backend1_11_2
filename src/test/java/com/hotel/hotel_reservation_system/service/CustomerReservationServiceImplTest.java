@@ -3,6 +3,7 @@ package com.hotel.hotel_reservation_system.service;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CancelReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.UpdateReservationRequest;
+import com.hotel.hotel_reservation_system.dto.response.availability.AvailabilityInfoResponse;
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.BookingCancellationResultResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.BookingModificationResultResponse;
@@ -28,6 +29,7 @@ import com.hotel.hotel_reservation_system.repository.ReservationRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
@@ -92,6 +94,10 @@ class CustomerReservationServiceImplTest {
     private NotificationService notificationService;
     @Mock
     private ReservationMapper reservationMapper;
+    @Mock
+    private AvailabilityService availabilityService;
+    @Mock
+    private StayRepository stayRepository;
 
     @InjectMocks
     private CustomerReservationServiceImpl customerReservationService;
@@ -179,16 +185,12 @@ class CustomerReservationServiceImplTest {
                 .thenReturn(Optional.of(reservation));
         when(modificationPolicy.ineligibleReason(reservation, request)).thenReturn(null);
         when(roomTypeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(roomType()));
-        when(roomRepository.countEligibleRooms(org.mockito.ArgumentMatchers.eq(1L), anyCollection()))
-                .thenReturn(3L);
-        when(reservationRepository.sumBlockingRoomQuantityExcludingReservation(
+        when(availabilityService.getAvailability(
                 org.mockito.ArgumentMatchers.eq(1L),
-                org.mockito.ArgumentMatchers.eq(100L),
-                anyCollection(),
                 any(),
                 any(),
-                any()
-        )).thenReturn(0L);
+                org.mockito.ArgumentMatchers.eq(100L)
+        )).thenReturn(AvailabilityInfoResponse.builder().availableRooms(3L).build());
         when(reservationPricingService.calculatePrice(
                 1L, request.getCheckInDate(), request.getCheckOutDate(), request.getRoomQuantity()))
                 .thenReturn(newPrice);
@@ -232,16 +234,12 @@ class CustomerReservationServiceImplTest {
                 .thenReturn(Optional.of(reservation));
         when(modificationPolicy.ineligibleReason(reservation, request)).thenReturn(null);
         when(roomTypeRepository.findById(1L)).thenReturn(Optional.of(roomType()));
-        when(roomRepository.countEligibleRooms(org.mockito.ArgumentMatchers.eq(1L), anyCollection()))
-                .thenReturn(3L);
-        when(reservationRepository.sumBlockingRoomQuantityExcludingReservation(
+        when(availabilityService.getAvailability(
                 org.mockito.ArgumentMatchers.eq(1L),
-                org.mockito.ArgumentMatchers.eq(100L),
-                anyCollection(),
                 any(),
                 any(),
-                any()
-        )).thenReturn(0L);
+                org.mockito.ArgumentMatchers.eq(100L)
+        )).thenReturn(AvailabilityInfoResponse.builder().availableRooms(3L).build());
         when(reservationPricingService.calculatePrice(
                 1L, request.getCheckInDate(), request.getCheckOutDate(), request.getRoomQuantity()))
                 .thenReturn(price("120.00", "264.00"));

@@ -82,6 +82,16 @@ public class AvailabilityServiceImpl implements AvailabilityService {
             LocalDate checkInDate,
             LocalDate checkOutDate
     ) {
+        return getAvailability(roomTypeId, checkInDate, checkOutDate, null);
+    }
+
+    @Override
+    public AvailabilityInfoResponse getAvailability(
+            Long roomTypeId,
+            LocalDate checkInDate,
+            LocalDate checkOutDate,
+            Long excludeReservationId
+    ) {
         bookingPolicyService.validateStayDates(checkInDate, checkOutDate);
 
         RoomType roomType = roomTypeRepository.findById(roomTypeId)
@@ -91,7 +101,9 @@ public class AvailabilityServiceImpl implements AvailabilityService {
                 roomType.getId(),
                 BookingPolicyService.blockingRoomStatuses(checkInDate)
         );
-        long blockingRoomQuantity = blockingRoomQuantity(roomType.getId(), checkInDate, checkOutDate);
+        long blockingRoomQuantity = excludeReservationId == null
+                ? blockingRoomQuantity(roomType.getId(), checkInDate, checkOutDate)
+                : blockingRoomQuantityExcluding(roomType.getId(), excludeReservationId, checkInDate, checkOutDate);
         long availableRooms = Math.max(0L, eligibleRooms - blockingRoomQuantity);
 
         return availabilityMapper.toAvailabilityInfo(
@@ -138,6 +150,18 @@ public class AvailabilityServiceImpl implements AvailabilityService {
     private long blockingRoomQuantity(Long roomTypeId, LocalDate checkInDate, LocalDate checkOutDate) {
         Long blocked = reservationRepository.sumBlockingRoomQuantity(
                 roomTypeId,
+                BookingPolicyService.blockingReservationStatuses(),
+                checkInDate,
+                checkOutDate,
+                LocalDateTime.now(ZoneOffset.UTC)
+        );
+        return blocked == null ? 0L : blocked;
+    }
+
+    private long blockingRoomQuantityExcluding(Long roomTypeId, Long excludeReservationId, LocalDate checkInDate, LocalDate checkOutDate) {
+        Long blocked = reservationRepository.sumBlockingRoomQuantityExcludingReservation(
+                roomTypeId,
+                excludeReservationId,
                 BookingPolicyService.blockingReservationStatuses(),
                 checkInDate,
                 checkOutDate,

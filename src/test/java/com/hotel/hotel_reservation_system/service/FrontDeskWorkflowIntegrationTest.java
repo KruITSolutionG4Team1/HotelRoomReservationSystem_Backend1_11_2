@@ -5,6 +5,7 @@ import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservat
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
+import com.hotel.hotel_reservation_system.dto.response.reservation.BookingCancellationResultResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
@@ -82,6 +83,8 @@ class FrontDeskWorkflowIntegrationTest {
 
     @Autowired
     private ReservationService reservationService;
+    @Autowired
+    private CustomerReservationService customerReservationService;
     @Autowired
     private AvailabilityService availabilityService;
     @Autowired
@@ -261,6 +264,64 @@ class FrontDeskWorkflowIntegrationTest {
         assertThat(reservationRepository.count()).isZero();
     }
 
+    @Test
+    void assignedRoomIsReleasedWhenStaffCancelsReservation() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "201", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation first = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        Reservation second = reservation(customer, roomType, today.plusDays(5), today.plusDays(7));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        reservationService.assignRoom(first.getBookingReference(), assignRequest);
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isTrue();
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems()).isEmpty();
+
+        reservationService.cancel(first.getBookingReference());
+
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isFalse();
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems())
+                .extracting("id")
+                .contains(room.getId());
+
+        AssignRoomRequest reassignRequest = new AssignRoomRequest();
+        reassignRequest.setRoomId(room.getId());
+        FrontDeskStayResponse reassigned = reservationService.assignRoom(second.getBookingReference(), reassignRequest);
+        assertThat(reassigned.getRoom().getId()).isEqualTo(room.getId());
+    }
+
+    @Test
+    void assignedRoomIsReleasedWhenCustomerCancelsReservation() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "202", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today.plusDays(2), today.plusDays(4));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isTrue();
+
+        authenticate(customer);
+        BookingCancellationResultResponse result =
+                customerReservationService.cancelMyReservation(reservation.getBookingReference(), null);
+
+        assertThat(result.getStatus()).isEqualTo(ReservationStatus.CANCELED);
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isFalse();
+
+        authenticate(staff);
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems())
+                .extracting("id")
+                .contains(room.getId());
+    }
+
     private void settle(Reservation reservation, User staff) {
         Payment payment = new Payment();
         payment.setReservation(reservation);
@@ -278,10 +339,12 @@ class FrontDeskWorkflowIntegrationTest {
 
     private void authenticate(User user) {
         CustomUserDetails principal = new CustomUserDetails(user);
-        List<SimpleGrantedAuthority> authorities = List.of(
-                new SimpleGrantedAuthority("ROLE_" + user.getRole().name()),
-                new SimpleGrantedAuthority("DUTY_" + user.getStaffDuty().name())
-        );
+        List<SimpleGrantedAuthority> authorities = new java.util.ArrayList<>(List.of(
+                new SimpleGrantedAuthority("ROLE_" + user.getRole().name())
+        ));
+        if (user.getStaffDuty() != null) {
+            authorities.add(new SimpleGrantedAuthority("DUTY_" + user.getStaffDuty().name()));
+        }
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(principal, null, authorities));
     }

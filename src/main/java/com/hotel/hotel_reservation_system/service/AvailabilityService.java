@@ -15,4 +15,11 @@ public interface AvailabilityService {
             LocalDate checkInDate,
             LocalDate checkOutDate
     );
+
+    AvailabilityInfoResponse getAvailability(
+            Long roomTypeId,
+            LocalDate checkInDate,
+            LocalDate checkOutDate,
+            Long excludeReservationId
+    );
 }
