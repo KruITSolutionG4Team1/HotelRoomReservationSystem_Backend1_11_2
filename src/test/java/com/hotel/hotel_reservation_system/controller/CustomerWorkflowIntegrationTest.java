@@ -602,12 +602,15 @@ class CustomerWorkflowIntegrationTest {
         mockMvc.perform(post("/api/v1/reservations/" + bookingReference + "/check-in")
                         .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("CHECKED_IN"));
+                .andExpect(jsonPath("$.data.reservation.status").value("CHECKED_IN"));
+
+        Reservation reservation = reservationRepository.findByBookingReference(bookingReference).orElseThrow();
+        payBySimulation(adminToken, bookingReference, reservation.getTotalAmount());
 
         mockMvc.perform(post("/api/v1/reservations/" + bookingReference + "/check-out")
                         .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.status").value("CHECKED_OUT"));
+                .andExpect(jsonPath("$.data.reservation.status").value("CHECKED_OUT"));
 
         mockMvc.perform(post("/api/v1/reservations/" + bookingReference + "/complete")
                         .header(HttpHeaders.AUTHORIZATION, bearer(adminToken)))

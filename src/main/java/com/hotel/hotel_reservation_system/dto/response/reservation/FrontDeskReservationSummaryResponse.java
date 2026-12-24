@@ -27,5 +27,6 @@ public class FrontDeskReservationSummaryResponse {
     private String primaryGuestName;
     private String primaryGuestEmail;
     private String primaryGuestPhone;
+    private String assignedRoomNumber;
     private LocalDateTime createdAt;
 }

@@ -10,7 +10,11 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDe
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskStayResponse;
+import com.hotel.hotel_reservation_system.dto.response.room.RoomResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.exception.GlobalExceptionHandler;
 import com.hotel.hotel_reservation_system.security.JwtAuthenticationFilter;
@@ -130,8 +134,10 @@ class ReservationControllerTest {
                 .build();
         when(reservationService.confirm(eq(reference))).thenReturn(detail);
         when(reservationService.cancel(eq(reference))).thenReturn(detail);
-        when(reservationService.checkIn(eq(reference))).thenReturn(detail);
-        when(reservationService.checkOut(eq(reference))).thenReturn(detail);
+        when(reservationService.checkIn(eq(reference), any())).thenReturn(
+                FrontDeskCheckInResponse.builder().reservation(detail).build());
+        when(reservationService.checkOut(eq(reference), any())).thenReturn(
+                FrontDeskCheckOutResponse.builder().reservation(detail).build());
         when(reservationService.complete(eq(reference))).thenReturn(detail);
 
         mockMvc.perform(post("/api/v1/reservations/{reference}/confirm", reference))
@@ -144,7 +150,7 @@ class ReservationControllerTest {
 
         mockMvc.perform(post("/api/v1/reservations/{reference}/check-in", reference))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.bookingReference").value(reference));
+                .andExpect(jsonPath("$.data.reservation.bookingReference").value(reference));
 
         mockMvc.perform(post("/api/v1/reservations/{reference}/check-out", reference))
                 .andExpect(status().isOk())
@@ -234,5 +240,68 @@ class ReservationControllerTest {
                 .andExpect(jsonPath("$.data.items[0].primaryGuestName").value("Jane Doe"));
 
         verify(reservationService).searchFrontDesk(any());
+    }
+
+    @Test
+        void arrivalsReturnsPagedReservations() throws Exception {
+        when(reservationService.getExpectedArrivals(any())).thenReturn(PageResponse.from(
+                new org.springframework.data.domain.PageImpl<>(
+                        List.of(FrontDeskReservationSummaryResponse.builder().bookingReference("RS-1").status(ReservationStatus.CONFIRMED).build()),
+                        org.springframework.data.domain.PageRequest.of(0, 20), 1)));
+
+        mockMvc.perform(get("/api/v1/reservations/arrivals").param("date", "2026-12-25"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].bookingReference").value("RS-1"));
+    }
+
+    @Test
+    void inHouseReturnsPagedReservations() throws Exception {
+        when(reservationService.getActiveStays(any())).thenReturn(PageResponse.from(
+                new org.springframework.data.domain.PageImpl<>(
+                        List.of(FrontDeskReservationSummaryResponse.builder().bookingReference("RS-2").status(ReservationStatus.CHECKED_IN).build()),
+                        org.springframework.data.domain.PageRequest.of(0, 20), 1)));
+
+        mockMvc.perform(get("/api/v1/reservations/in-house"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].status").value("CHECKED_IN"));
+    }
+
+
+    @Test
+    void frontDeskRoomAssignmentEndpointsWork() throws Exception {
+        String reference = "RS-20261215-ABC12345";
+        FrontDeskStayResponse stay = FrontDeskStayResponse.builder()
+                .stayId(3L)
+                .bookingReference(reference)
+                .room(RoomResponse.builder().id(7L).roomNumber("101").build())
+                .build();
+        when(reservationService.getAssignableRooms(any())).thenReturn(PageResponse.from(
+                new org.springframework.data.domain.PageImpl<>(
+                        List.of(RoomResponse.builder().id(7L).roomNumber("101").build()),
+                        org.springframework.data.domain.PageRequest.of(0, 20), 1)));
+        when(reservationService.assignRoom(eq(reference), any())).thenReturn(stay);
+        when(reservationService.getStay(eq(reference))).thenReturn(stay);
+
+        mockMvc.perform(get("/api/v1/reservations/available-rooms").param("roomTypeId", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].roomNumber").value("101"));
+
+        mockMvc.perform(post("/api/v1/reservations/{reference}/assign-room", reference)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"roomId\":7}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.room.id").value(7));
+
+        mockMvc.perform(get("/api/v1/reservations/{reference}/stay", reference))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.bookingReference").value(reference));
+    }
+
+    @Test
+    void assignRoomRejectsMissingRoomId() throws Exception {
+        mockMvc.perform(post("/api/v1/reservations/{reference}/assign-room", "RS-TEST")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
     }
 }

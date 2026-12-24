@@ -218,6 +218,14 @@ public class ReservationMapper {
     }
 
     public FrontDeskReservationSummaryResponse toFrontDeskSummary(Reservation reservation, Guest primaryGuest) {
+        return toFrontDeskSummary(reservation, primaryGuest, null);
+    }
+
+    public FrontDeskReservationSummaryResponse toFrontDeskSummary(
+            Reservation reservation,
+            Guest primaryGuest,
+            String assignedRoomNumber
+    ) {
         return FrontDeskReservationSummaryResponse.builder()
                 .bookingReference(reservation.getBookingReference())
                 .status(reservation.getStatus())
@@ -231,6 +239,7 @@ public class ReservationMapper {
                 .primaryGuestName(primaryGuest == null ? null : primaryGuest.getFullName())
                 .primaryGuestEmail(primaryGuest == null ? null : primaryGuest.getEmail())
                 .primaryGuestPhone(primaryGuest == null ? null : primaryGuest.getPhone())
+                .assignedRoomNumber(assignedRoomNumber)
                 .createdAt(reservation.getCreatedAt())
                 .build();
     }
