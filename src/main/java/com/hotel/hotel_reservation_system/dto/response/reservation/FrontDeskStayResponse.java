@@ -21,5 +21,7 @@ public class FrontDeskStayResponse {
     private LocalDateTime actualCheckOut;
     private Long checkedInById;
     private Long checkedOutById;
+    private Long assignedById;
+    private LocalDateTime assignedAt;
     private String notes;
 }

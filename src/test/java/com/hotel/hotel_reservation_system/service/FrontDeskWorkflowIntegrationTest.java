@@ -322,6 +322,65 @@ class FrontDeskWorkflowIntegrationTest {
                 .contains(room.getId());
     }
 
+    @Test
+    void checkInRejectsMultiRoomReservation() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        room(roomType, "301", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today, today.plusDays(1));
+        reservation.setRoomQuantity(2);
+        reservationRepository.saveAndFlush(reservation);
+        authenticate(staff);
+
+        assertThatThrownBy(() -> reservationService.checkIn(reservation.getBookingReference(), null))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("one room per reservation");
+        assertThat(reservationRepository.findByBookingReference(reservation.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CONFIRMED);
+    }
+
+    @Test
+    void assignmentRecordsAssignedStaffAndTimestamp() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "302", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        FrontDeskStayResponse assigned = reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+
+        assertThat(assigned.getAssignedById()).isEqualTo(staff.getId());
+        assertThat(assigned.getAssignedAt()).isNotNull();
+
+        var stay = stayRepository.findByReservationId(reservation.getId()).orElseThrow();
+        assertThat(stay.getAssignedBy().getId()).isEqualTo(staff.getId());
+        assertThat(stay.getAssignedAt()).isNotNull();
+    }
+
+    @Test
+    void autoAssignPicksLowestRoomNumberDeterministically() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        room(roomType, "902", RoomStatus.READY);
+        room(roomType, "901", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today, today.plusDays(1));
+        authenticate(staff);
+
+        FrontDeskCheckInResponse checkedIn = reservationService.checkIn(reservation.getBookingReference(), null);
+
+        assertThat(checkedIn.getReservation().getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(checkedIn.getStay().getRoom().getRoomNumber()).startsWith("901");
+        assertThat(checkedIn.getStay().getAssignedById()).isEqualTo(staff.getId());
+    }
+
     private void settle(Reservation reservation, User staff) {
         Payment payment = new Payment();
         payment.setReservation(reservation);

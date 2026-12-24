@@ -574,6 +574,7 @@ class ReservationServiceImplTest {
         request.setRoomId(3L);
 
         when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff()));
         when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
         when(roomRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(room));
 
@@ -589,6 +590,7 @@ class ReservationServiceImplTest {
         request.setRoomId(3L);
 
         when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff()));
         when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
         when(roomRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(room));
 

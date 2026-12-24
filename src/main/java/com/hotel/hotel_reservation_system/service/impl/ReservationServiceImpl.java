@@ -70,6 +70,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -313,7 +314,8 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = findReservationForUpdate(bookingReference);
         requireAssignableReservation(reservation);
-        Stay stay = assignRoom(reservation, request.getRoomId(), request.getNotes());
+        User actor = requireUser(requirePrincipal().getId());
+        Stay stay = assignRoom(reservation, request.getRoomId(), request.getNotes(), actor);
         return toStayResponse(stay);
     }
 
@@ -417,14 +419,15 @@ public class ReservationServiceImpl implements ReservationService {
         if (!LocalDate.now(ZoneOffset.UTC).equals(reservation.getCheckInDate())) {
             throw new BadRequestException("Check-in is only allowed on the check-in date");
         }
+        requireAssignableReservation(reservation);
 
         User actor = requireUser(principal.getId());
         CheckInRequest payload = request == null ? new CheckInRequest() : request;
         Stay stay;
         if (payload.getRoomId() != null) {
-            stay = assignRoom(reservation, payload.getRoomId(), payload.getNotes());
+            stay = assignRoom(reservation, payload.getRoomId(), payload.getNotes(), actor);
         } else {
-            stay = findOrAssignRoomForCheckIn(reservation, payload.getNotes());
+            stay = findOrAssignRoomForCheckIn(reservation, payload.getNotes(), actor);
         }
         Room room = lockAssignableRoom(stay.getRoom().getId(), reservation);
         stay.setRoom(room);
@@ -738,7 +741,7 @@ public class ReservationServiceImpl implements ReservationService {
         }
     }
 
-    private Stay assignRoom(Reservation reservation, Long roomId, String notes) {
+    private Stay assignRoom(Reservation reservation, Long roomId, String notes, User actor) {
         Room room = lockAssignableRoom(roomId, reservation);
         Stay stay = stayRepository.findByReservationId(reservation.getId()).orElse(null);
         if (stay != null && stay.getActualCheckIn() != null) {
@@ -751,22 +754,30 @@ public class ReservationServiceImpl implements ReservationService {
             throw new ConflictException("Reservation already has a different room assigned");
         }
         stay.setRoom(room);
+        if (stay.getAssignedAt() == null) {
+            stay.setAssignedBy(actor);
+            stay.setAssignedAt(LocalDateTime.now(ZoneOffset.UTC));
+        }
         if (StringUtils.hasText(notes)) {
             stay.setNotes(notes.trim());
         }
         return stayRepository.saveAndFlush(stay);
     }
 
-    private Stay findOrAssignRoomForCheckIn(Reservation reservation, String notes) {
+    private Stay findOrAssignRoomForCheckIn(Reservation reservation, String notes, User actor) {
         Optional<Stay> existing = stayRepository.findByReservationId(reservation.getId());
         if (existing.isPresent()) {
-            return assignRoom(reservation, existing.get().getRoom().getId(), notes);
+            return assignRoom(reservation, existing.get().getRoom().getId(), notes, actor);
         }
         Room room = roomRepository.findAssignableRooms(
-                RoomStatus.READY, reservation.getRoomType().getId(), null, null, PageRequest.of(0, 1)
+                RoomStatus.READY,
+                reservation.getRoomType().getId(),
+                null,
+                null,
+                PageRequest.of(0, 1, Sort.by(Sort.Direction.ASC, "roomNumber"))
         ).getContent().stream().findFirst()
                 .orElseThrow(() -> new ConflictException("Rooms are not ready for check-in"));
-        return assignRoom(reservation, room.getId(), notes);
+        return assignRoom(reservation, room.getId(), notes, actor);
     }
 
     private Room lockAssignableRoom(Long roomId, Reservation reservation) {
@@ -813,6 +824,8 @@ public class ReservationServiceImpl implements ReservationService {
                 .actualCheckOut(stay.getActualCheckOut())
                 .checkedInById(stay.getCheckedInBy() == null ? null : stay.getCheckedInBy().getId())
                 .checkedOutById(stay.getCheckedOutBy() == null ? null : stay.getCheckedOutBy().getId())
+                .assignedById(stay.getAssignedBy() == null ? null : stay.getAssignedBy().getId())
+                .assignedAt(stay.getAssignedAt())
                 .notes(stay.getNotes())
                 .build();
     }

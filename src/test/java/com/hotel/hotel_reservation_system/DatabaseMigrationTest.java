@@ -51,7 +51,7 @@ class DatabaseMigrationTest {
 
     @Test
     void v1MigrationAppliesAndRepositoriesLoad() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("8");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("9");
 
         Integer hotelCount = jdbcTemplate.queryForObject(
             "SELECT COUNT(*) FROM hotel_profile WHERE singleton_key = 1",
