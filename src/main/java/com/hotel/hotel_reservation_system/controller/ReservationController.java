@@ -1,12 +1,24 @@
 package com.hotel.hotel_reservation_system.controller;
 
+import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CheckOutRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationQuoteRequest;
 import com.hotel.hotel_reservation_system.dto.response.common.ApiResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskStayResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationDetailResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
+import com.hotel.hotel_reservation_system.dto.response.room.RoomResponse;
 import com.hotel.hotel_reservation_system.service.ReservationService;
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskArrivalDepartureRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -50,6 +62,34 @@ public class ReservationController {
                 .body(ApiResponse.success("Reservation created", reservationService.create(request)));
     }
 
+    @Operation(summary = "List expected arrivals for front desk")
+    @GetMapping("/arrivals")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<FrontDeskReservationSummaryResponse>> arrivals(@Valid @ModelAttribute FrontDeskArrivalDepartureRequest request) {
+        return ApiResponse.success(reservationService.getExpectedArrivals(request));
+    }
+
+    @Operation(summary = "List reservations eligible for check-in")
+    @GetMapping("/eligible-check-ins")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<FrontDeskReservationSummaryResponse>> eligibleCheckIns(@Valid @ModelAttribute FrontDeskArrivalDepartureRequest request) {
+        return ApiResponse.success(reservationService.getEligibleCheckIns(request));
+    }
+
+    @Operation(summary = "List active in-house stays")
+    @GetMapping("/in-house")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<FrontDeskReservationSummaryResponse>> activeStays(@Valid @ModelAttribute FrontDeskArrivalDepartureRequest request) {
+        return ApiResponse.success(reservationService.getActiveStays(request));
+    }
+
+    @Operation(summary = "List expected departures for front desk")
+    @GetMapping("/departures")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<FrontDeskReservationSummaryResponse>> departures(@Valid @ModelAttribute FrontDeskArrivalDepartureRequest request) {
+        return ApiResponse.success(reservationService.getExpectedDepartures(request));
+    }
+
     @Operation(summary = "Get reservation detail by booking reference")
     @GetMapping("/{bookingReference}")
     @PreAuthorize("hasAnyRole('CUSTOMER','ADMIN','SUPER_ADMIN') "
@@ -71,18 +111,48 @@ public class ReservationController {
         return ApiResponse.success("Reservation canceled", reservationService.cancel(bookingReference));
     }
 
+    @Operation(summary = "List assignable physical rooms for front desk")
+    @GetMapping("/available-rooms")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<PageResponse<RoomResponse>> availableRooms(@Valid @ModelAttribute AvailableRoomRequest request) {
+        return ApiResponse.success(reservationService.getAssignableRooms(request));
+    }
+
+    @Operation(summary = "Assign a physical room to a confirmed reservation")
+    @PostMapping("/{bookingReference}/assign-room")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<FrontDeskStayResponse> assignRoom(
+            @PathVariable String bookingReference,
+            @Valid @RequestBody AssignRoomRequest request
+    ) {
+        return ApiResponse.success("Room assigned", reservationService.assignRoom(bookingReference, request));
+    }
+
+    @Operation(summary = "View the room assigned to a reservation")
+    @GetMapping("/{bookingReference}/stay")
+    @PreAuthorize(OPERATIONAL_STAFF)
+    public ApiResponse<FrontDeskStayResponse> stay(@PathVariable String bookingReference) {
+        return ApiResponse.success(reservationService.getStay(bookingReference));
+    }
+
     @Operation(summary = "Check in a confirmed reservation")
     @PostMapping("/{bookingReference}/check-in")
     @PreAuthorize(OPERATIONAL_STAFF)
-    public ApiResponse<ReservationDetailResponse> checkIn(@PathVariable String bookingReference) {
-        return ApiResponse.success("Guest checked in", reservationService.checkIn(bookingReference));
+    public ApiResponse<FrontDeskCheckInResponse> checkIn(
+            @PathVariable String bookingReference,
+            @RequestBody(required = false) CheckInRequest request
+    ) {
+        return ApiResponse.success("Guest checked in", reservationService.checkIn(bookingReference, request));
     }
 
     @Operation(summary = "Check out a checked-in reservation")
     @PostMapping("/{bookingReference}/check-out")
     @PreAuthorize(OPERATIONAL_STAFF)
-    public ApiResponse<ReservationDetailResponse> checkOut(@PathVariable String bookingReference) {
-        return ApiResponse.success("Guest checked out", reservationService.checkOut(bookingReference));
+    public ApiResponse<FrontDeskCheckOutResponse> checkOut(
+            @PathVariable String bookingReference,
+            @RequestBody(required = false) CheckOutRequest request
+    ) {
+        return ApiResponse.success("Guest checked out", reservationService.checkOut(bookingReference, request));
     }
 
     @Operation(summary = "Complete a checked-out reservation")

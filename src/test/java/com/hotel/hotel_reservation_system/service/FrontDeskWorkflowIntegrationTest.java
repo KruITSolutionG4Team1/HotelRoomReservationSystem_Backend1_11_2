@@ -1,0 +1,269 @@
+package com.hotel.hotel_reservation_system.service;
+
+import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskStayResponse;
+import com.hotel.hotel_reservation_system.enums.PaymentMethod;
+import com.hotel.hotel_reservation_system.enums.PaymentStatus;
+import com.hotel.hotel_reservation_system.enums.PaymentType;
+import com.hotel.hotel_reservation_system.enums.ReservationSource;
+import com.hotel.hotel_reservation_system.enums.ReservationStatus;
+import com.hotel.hotel_reservation_system.enums.RoomStatus;
+import com.hotel.hotel_reservation_system.enums.RoomTypeCategory;
+import com.hotel.hotel_reservation_system.enums.StaffDuty;
+import com.hotel.hotel_reservation_system.enums.UserRole;
+import com.hotel.hotel_reservation_system.exception.BadRequestException;
+import com.hotel.hotel_reservation_system.exception.ConflictException;
+import com.hotel.hotel_reservation_system.model.Payment;
+import com.hotel.hotel_reservation_system.model.Reservation;
+import com.hotel.hotel_reservation_system.model.Room;
+import com.hotel.hotel_reservation_system.model.RoomType;
+import com.hotel.hotel_reservation_system.model.User;
+import com.hotel.hotel_reservation_system.repository.PaymentRepository;
+import com.hotel.hotel_reservation_system.repository.ReservationRepository;
+import com.hotel.hotel_reservation_system.repository.RoomRepository;
+import com.hotel.hotel_reservation_system.repository.RoomStatusHistoryRepository;
+import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
+import com.hotel.hotel_reservation_system.repository.UserRepository;
+import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Testcontainers(disabledWithoutDocker = true)
+@SpringBootTest(properties = {
+    "spring.flyway.enabled=true",
+    "spring.jpa.hibernate.ddl-auto=validate",
+    "spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect",
+    "spring.datasource.driver-class-name=org.postgresql.Driver"
+})
+class FrontDeskWorkflowIntegrationTest {
+
+    @Container
+    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17")
+        .withDatabaseName("hotel_front_desk_test")
+        .withUsername("test")
+        .withPassword("test");
+
+    @DynamicPropertySource
+    static void datasourceProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", postgres::getJdbcUrl);
+        registry.add("spring.datasource.username", postgres::getUsername);
+        registry.add("spring.datasource.password", postgres::getPassword);
+    }
+
+    @Autowired
+    private ReservationService reservationService;
+    @Autowired
+    private UserRepository userRepository;
+    @Autowired
+    private RoomTypeRepository roomTypeRepository;
+    @Autowired
+    private RoomRepository roomRepository;
+    @Autowired
+    private ReservationRepository reservationRepository;
+    @Autowired
+    private PaymentRepository paymentRepository;
+    @Autowired
+    private StayRepository stayRepository;
+    @Autowired
+    private RoomStatusHistoryRepository roomStatusHistoryRepository;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @AfterEach
+    void clearSecurityContext() {
+        jdbcTemplate.execute("""
+                truncate table notifications, reservation_status_history, room_status_history,
+                                   stays, payments, reservations, rooms, room_types, users
+                restart identity cascade
+                """);
+        SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void checkInAndCheckOutManagePhysicalRoomAndVerifyBalance() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "101", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today, today.plusDays(1));
+        Reservation other = reservation(customer, roomType, today, today.plusDays(1));
+        authenticate(staff);
+
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems())
+                .extracting("id").contains(room.getId());
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        assignRequest.setNotes("Ground floor request");
+        FrontDeskStayResponse assigned = reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+        assertThat(assigned.getRoom().getId()).isEqualTo(room.getId());
+        assertThat(assigned.getNotes()).isEqualTo("Ground floor request");
+
+        AssignRoomRequest duplicateRequest = new AssignRoomRequest();
+        duplicateRequest.setRoomId(room.getId());
+        assertThatThrownBy(() -> reservationService.assignRoom(other.getBookingReference(), duplicateRequest))
+                .isInstanceOf(ConflictException.class);
+
+        CheckInRequest checkInRequest = new CheckInRequest();
+        checkInRequest.setRoomId(room.getId());
+        FrontDeskCheckInResponse checkedIn = reservationService.checkIn(reservation.getBookingReference(), checkInRequest);
+        assertThat(checkedIn.getReservation().getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(checkedIn.getStay().getActualCheckIn()).isNotNull();
+        assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.OCCUPIED);
+        assertThat(reservationService.getStay(reservation.getBookingReference()).getRoom().getId()).isEqualTo(room.getId());
+        assertThat(reservationService.getActiveStays(new com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskArrivalDepartureRequest())
+                .getItems()).extracting(FrontDeskReservationSummaryResponse::getAssignedRoomNumber).contains(room.getRoomNumber());
+        assertThat(roomStatusHistoryRepository.findByRoomIdOrderByCreatedAtDesc(room.getId()))
+                .anySatisfy(h -> {
+                    assertThat(h.getPreviousStatus()).isEqualTo(RoomStatus.READY);
+                    assertThat(h.getNewStatus()).isEqualTo(RoomStatus.OCCUPIED);
+                });
+
+        assertThatThrownBy(() -> reservationService.checkOut(reservation.getBookingReference(), null))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Outstanding balance");
+
+        settle(reservation, staff);
+
+        FrontDeskCheckOutResponse checkedOut = reservationService.checkOut(reservation.getBookingReference(), null);
+        assertThat(checkedOut.getReservation().getStatus()).isEqualTo(ReservationStatus.CHECKED_OUT);
+        assertThat(checkedOut.getBalance().isFullyPaid()).isTrue();
+        assertThat(checkedOut.getStay().getActualCheckOut()).isNotNull();
+        assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.DIRTY);
+        assertThat(stayRepository.findByReservationId(reservation.getId()).orElseThrow().getCheckedOutBy().getId())
+                .isEqualTo(staff.getId());
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems()).isEmpty();
+    }
+
+    @Test
+    void checkInRejectsRoomOfDifferentType() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        RoomType otherType = roomType();
+        Room otherRoom = room(otherType, "201", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today, today.plusDays(1));
+        authenticate(staff);
+
+        CheckInRequest request = new CheckInRequest();
+        request.setRoomId(otherRoom.getId());
+
+        assertThatThrownBy(() -> reservationService.checkIn(reservation.getBookingReference(), request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("room type");
+        assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
+        assertThat(roomRepository.findById(otherRoom.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.READY);
+    }
+
+    private void settle(Reservation reservation, User staff) {
+        Payment payment = new Payment();
+        payment.setReservation(reservation);
+        payment.setPaymentType(PaymentType.BALANCE);
+        payment.setPaymentMethod(PaymentMethod.CASH);
+        payment.setPaymentStatus(PaymentStatus.SUCCESSFUL);
+        payment.setAmount(reservation.getTotalAmount());
+        payment.setCurrency(reservation.getCurrency());
+        payment.setReceiptNumber("RCPT-" + UUID.randomUUID());
+        payment.setRecordedBy(staff);
+        payment.setVerifiedBy(staff);
+        payment.setPaidAt(LocalDateTime.now(ZoneOffset.UTC));
+        paymentRepository.saveAndFlush(payment);
+    }
+
+    private void authenticate(User user) {
+        CustomUserDetails principal = new CustomUserDetails(user);
+        List<SimpleGrantedAuthority> authorities = List.of(
+                new SimpleGrantedAuthority("ROLE_" + user.getRole().name()),
+                new SimpleGrantedAuthority("DUTY_" + user.getStaffDuty().name())
+        );
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, null, authorities));
+    }
+
+    private User user(String prefix, UserRole role, StaffDuty duty) {
+        User user = new User();
+        user.setFullName(prefix);
+        user.setEmail(prefix + "-" + UUID.randomUUID() + "@example.com");
+        user.setPhone("+85512345678");
+        user.setPasswordHash("encoded");
+        user.setRole(role);
+        user.setStaffDuty(duty);
+        user.setActive(true);
+        user.setEmailVerified(true);
+        return userRepository.save(user);
+    }
+
+    private RoomType roomType() {
+        RoomType roomType = new RoomType();
+        roomType.setName("Front Desk Type " + UUID.randomUUID());
+        roomType.setCategory(RoomTypeCategory.STANDARD);
+        roomType.setBasePrice(new BigDecimal("100.00"));
+        roomType.setMaxOccupancy(2);
+        roomType.setActive(true);
+        return roomTypeRepository.save(roomType);
+    }
+
+    private Room room(RoomType roomType, String number, RoomStatus status) {
+        Room room = new Room();
+        room.setRoomType(roomType);
+        room.setRoomNumber(number + "-" + UUID.randomUUID().toString().substring(0, 6));
+        room.setStatus(status);
+        room.setActive(true);
+        return roomRepository.save(room);
+    }
+
+    private Reservation reservation(User customer, RoomType roomType, LocalDate checkIn, LocalDate checkOut) {
+        Reservation reservation = new Reservation();
+        reservation.setBookingReference("RS-FD-" + UUID.randomUUID());
+        reservation.setCustomer(customer);
+        reservation.setRoomType(roomType);
+        reservation.setCheckInDate(checkIn);
+        reservation.setCheckOutDate(checkOut);
+        reservation.setAdults(1);
+        reservation.setChildren(0);
+        reservation.setGuestCount(1);
+        reservation.setRoomQuantity(1);
+        reservation.setNightlyRate(new BigDecimal("100.00"));
+        reservation.setNumberOfNights(1);
+        reservation.setSubtotal(new BigDecimal("100.00"));
+        reservation.setTaxRate(BigDecimal.ZERO);
+        reservation.setTaxAmount(BigDecimal.ZERO);
+        reservation.setAdditionalFees(BigDecimal.ZERO);
+        reservation.setDiscountAmount(BigDecimal.ZERO);
+        reservation.setTotalAmount(new BigDecimal("100.00"));
+        reservation.setCurrency("USD");
+        reservation.setStatus(ReservationStatus.CONFIRMED);
+        reservation.setSource(ReservationSource.WEBSITE);
+        reservation.setCreatedBy(customer);
+        return reservationRepository.saveAndFlush(reservation);
+    }
+}

@@ -87,6 +87,15 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.bookingReference = :bookingReference and r.customer.id = :customerId")
     Optional<Reservation> findByBookingReferenceAndCustomerIdForUpdate(@Param("bookingReference") String bookingReference, @Param("customerId") Long customerId);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusAndCheckInDateOrderByCreatedAtAsc(ReservationStatus status, LocalDate checkInDate, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusAndCheckOutDateOrderByCreatedAtAsc(ReservationStatus status, LocalDate checkOutDate, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusOrderByUpdatedAtDesc(ReservationStatus status, Pageable pageable);
     @Query("""
         select coalesce(sum(r.roomQuantity), 0L)
         from Reservation r

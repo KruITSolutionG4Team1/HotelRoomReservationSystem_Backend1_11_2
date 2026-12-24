@@ -2,13 +2,19 @@ package com.hotel.hotel_reservation_system.repository;
 
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.model.Room;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificationExecutor<Room> {
 
@@ -51,5 +57,27 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
     long countEligibleRooms(
             @Param("roomTypeId") Long roomTypeId,
             @Param("blockedStatuses") Collection<RoomStatus> blockedStatuses
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Room r where r.id = :id")
+    Optional<Room> findByIdForUpdate(@Param("id") Long id);
+
+    @EntityGraph(attributePaths = {"roomType"})
+    @Query("""
+            select r from Room r
+            where r.active = true
+              and r.status = :status
+              and (:roomTypeId is null or r.roomType.id = :roomTypeId)
+              and (:roomNumber is null or lower(r.roomNumber) like lower(concat('%', cast(:roomNumber as string), '%')))
+              and (:floorNumber is null or r.floorNumber = :floorNumber)
+              and not exists (select s from Stay s where s.room = r and s.actualCheckOut is null)
+            """)
+    Page<Room> findAssignableRooms(
+            @Param("status") RoomStatus status,
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("roomNumber") String roomNumber,
+            @Param("floorNumber") Integer floorNumber,
+            Pageable pageable
     );
 }

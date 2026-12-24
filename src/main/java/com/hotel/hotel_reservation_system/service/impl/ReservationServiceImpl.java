@@ -19,27 +19,47 @@ import com.hotel.hotel_reservation_system.exception.ConflictException;
 import com.hotel.hotel_reservation_system.exception.ForbiddenException;
 import com.hotel.hotel_reservation_system.exception.ResourceNotFoundException;
 import com.hotel.hotel_reservation_system.mapper.ReservationMapper;
+import com.hotel.hotel_reservation_system.mapper.RoomMapper;
 import com.hotel.hotel_reservation_system.model.Guest;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.ReservationGuest;
 import com.hotel.hotel_reservation_system.model.ReservationGuestId;
 import com.hotel.hotel_reservation_system.model.ReservationStatusHistory;
+import com.hotel.hotel_reservation_system.model.Room;
+import com.hotel.hotel_reservation_system.model.RoomStatusHistory;
 import com.hotel.hotel_reservation_system.model.RoomType;
+import com.hotel.hotel_reservation_system.model.Stay;
 import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.repository.GuestRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationGuestRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
+import com.hotel.hotel_reservation_system.repository.RoomStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AvailabilityService;
 import com.hotel.hotel_reservation_system.service.BookingPolicyService;
+import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
 import com.hotel.hotel_reservation_system.service.ReservationPricingService;
 import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.ReservationService;
+import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CheckOutRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskArrivalDepartureRequest;
+import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskStayResponse;
+import com.hotel.hotel_reservation_system.dto.response.room.RoomResponse;
+import org.springframework.data.domain.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -55,6 +75,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -75,6 +97,10 @@ public class ReservationServiceImpl implements ReservationService {
     private final NotificationService notificationService;
     private final ReservationOperationsProperties operationsProperties;
     private final ReservationMapper reservationMapper;
+    private final RoomMapper roomMapper;
+    private final StayRepository stayRepository;
+    private final RoomStatusHistoryRepository roomStatusHistoryRepository;
+    private final PaymentLedgerService paymentLedgerService;
 
     @Override
     public ReservationQuoteResponse quote(ReservationQuoteRequest request) {
@@ -129,6 +155,100 @@ public class ReservationServiceImpl implements ReservationService {
         validateGuestRequest(guestRequest);
 
         return createReservation(request, principal.getId(), guestRequest, request.getIdempotencyKey());
+    }
+
+    @Override
+    public PageResponse<FrontDeskReservationSummaryResponse> getExpectedArrivals(FrontDeskArrivalDepartureRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+        LocalDate date = request.getDate() == null ? LocalDate.now(ZoneOffset.UTC) : request.getDate();
+        Page<Reservation> page = reservationRepository.findByStatusAndCheckInDateOrderByCreatedAtAsc(ReservationStatus.CONFIRMED, date, request.toPageable());
+        return toFrontDeskSummaryPage(page);
+    }
+
+    @Override
+    public PageResponse<FrontDeskReservationSummaryResponse> getEligibleCheckIns(FrontDeskArrivalDepartureRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+        LocalDate date = request.getDate() == null ? LocalDate.now(ZoneOffset.UTC) : request.getDate();
+        Page<Reservation> page = reservationRepository.findByStatusAndCheckInDateOrderByCreatedAtAsc(ReservationStatus.CONFIRMED, date, request.toPageable());
+        return toFrontDeskSummaryPage(page);
+    }
+
+    @Override
+    public PageResponse<FrontDeskReservationSummaryResponse> getActiveStays(FrontDeskArrivalDepartureRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+        Page<Reservation> page = reservationRepository.findByStatusOrderByUpdatedAtDesc(ReservationStatus.CHECKED_IN, request.toPageable());
+        return toFrontDeskSummaryPage(page);
+    }
+
+    @Override
+    public PageResponse<FrontDeskReservationSummaryResponse> getExpectedDepartures(FrontDeskArrivalDepartureRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+        LocalDate date = request.getDate() == null ? LocalDate.now(ZoneOffset.UTC) : request.getDate();
+        Page<Reservation> page = reservationRepository.findByStatusAndCheckOutDateOrderByCreatedAtAsc(ReservationStatus.CHECKED_IN, date, request.toPageable());
+        return toFrontDeskSummaryPage(page);
+    }
+
+    private PageResponse<FrontDeskReservationSummaryResponse> toFrontDeskSummaryPage(Page<Reservation> page) {
+        List<Long> ids = page.getContent().stream().map(Reservation::getId).toList();
+        Map<Long, Guest> primaryGuests = ids.isEmpty()
+                ? Map.of()
+                : reservationGuestRepository.findPrimaryByReservationIds(ids).stream()
+                .collect(Collectors.toMap(rg -> rg.getReservation().getId(), ReservationGuest::getGuest, (a, b) -> a));
+        Map<Long, String> assignedRooms = ids.isEmpty()
+                ? Map.of()
+                : stayRepository.findActiveByReservationIds(ids).stream()
+                .collect(Collectors.toMap(
+                        stay -> stay.getReservation().getId(),
+                        stay -> stay.getRoom().getRoomNumber(),
+                        (a, b) -> a
+                ));
+        return PageResponse.from(page, reservation -> reservationMapper.toFrontDeskSummary(
+                reservation,
+                primaryGuests.get(reservation.getId()),
+                assignedRooms.get(reservation.getId())
+        ));
+    }
+
+    @Override
+    public PageResponse<RoomResponse> getAssignableRooms(AvailableRoomRequest request) {
+        requireOperationalStaff(requirePrincipal());
+        String roomNumber = StringUtils.hasText(request.getRoomNumber()) ? request.getRoomNumber().trim() : null;
+        Page<Room> page = roomRepository.findAssignableRooms(
+                RoomStatus.READY,
+                request.getRoomTypeId(),
+                roomNumber,
+                request.getFloorNumber(),
+                request.toPageable()
+        );
+        return PageResponse.from(page, roomMapper::toRoomResponse);
+    }
+
+    @Override
+    @Transactional
+    public FrontDeskStayResponse assignRoom(String bookingReference, AssignRoomRequest request) {
+        requireOperationalStaff(requirePrincipal());
+        if (request.getRoomId() == null) {
+            throw new BadRequestException("roomId is required");
+        }
+
+        Reservation reservation = findReservationForUpdate(bookingReference);
+        requireAssignableReservation(reservation);
+        Stay stay = assignRoom(reservation, request.getRoomId(), request.getNotes());
+        return toStayResponse(stay);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public FrontDeskStayResponse getStay(String bookingReference) {
+        requireOperationalStaff(requirePrincipal());
+        Reservation reservation = findReservation(bookingReference);
+        Stay stay = stayRepository.findByReservationId(reservation.getId())
+                .orElseThrow(() -> new ResourceNotFoundException("No room assigned to this reservation"));
+        return toStayResponse(stay);
     }
 
     @Override
@@ -190,6 +310,12 @@ public class ReservationServiceImpl implements ReservationService {
     @Override
     @Transactional
     public ReservationDetailResponse checkIn(String bookingReference) {
+        return checkIn(bookingReference, null).getReservation();
+    }
+
+    @Override
+    @Transactional
+    public FrontDeskCheckInResponse checkIn(String bookingReference, CheckInRequest request) {
         CustomUserDetails principal = requirePrincipal();
         requireOperationalStaff(principal);
 
@@ -201,28 +327,51 @@ public class ReservationServiceImpl implements ReservationService {
             throw new BadRequestException("Check-in is only allowed on the check-in date");
         }
 
-        long readyRooms = roomRepository.countByRoomTypeIdAndActiveTrueAndStatus(
-                reservation.getRoomType().getId(),
-                RoomStatus.READY
-        );
-        if (readyRooms < reservation.getRoomQuantity()) {
-            throw new ConflictException("Rooms are not ready for check-in");
+        User actor = requireUser(principal.getId());
+        CheckInRequest payload = request == null ? new CheckInRequest() : request;
+        Stay stay;
+        if (payload.getRoomId() != null) {
+            stay = assignRoom(reservation, payload.getRoomId(), payload.getNotes());
+        } else {
+            stay = findOrAssignRoomForCheckIn(reservation, payload.getNotes());
         }
+        Room room = lockAssignableRoom(stay.getRoom().getId(), reservation);
+        stay.setRoom(room);
+        if (StringUtils.hasText(payload.getNotes())) {
+            stay.setNotes(payload.getNotes().trim());
+        }
+        stay.setActualCheckIn(LocalDateTime.now(ZoneOffset.UTC));
+        stay.setCheckedInBy(actor);
+        stayRepository.saveAndFlush(stay);
+
+        RoomStatus previousRoomStatus = room.getStatus();
+        room.setStatus(RoomStatus.OCCUPIED);
+        saveRoomStatusHistory(room, previousRoomStatus, RoomStatus.OCCUPIED, actor,
+                "Guest checked in for reservation " + reservation.getBookingReference());
 
         applyTransition(
                 reservation,
                 ReservationStatus.CHECKED_IN,
-                requireUser(principal.getId()),
+                actor,
                 "Guest checked in"
         );
         notifyCustomer(reservation, NotificationType.CHECK_IN, "Reservation checked in",
                 "Reservation " + reservation.getBookingReference() + " is checked in.");
-        return toDetailResponse(reservation);
+        return FrontDeskCheckInResponse.builder()
+                .reservation(toDetailResponse(reservation))
+                .stay(toStayResponse(stay))
+                .build();
     }
 
     @Override
     @Transactional
     public ReservationDetailResponse checkOut(String bookingReference) {
+        return checkOut(bookingReference, null).getReservation();
+    }
+
+    @Override
+    @Transactional
+    public FrontDeskCheckOutResponse checkOut(String bookingReference, CheckOutRequest request) {
         CustomUserDetails principal = requirePrincipal();
         requireOperationalStaff(principal);
 
@@ -230,16 +379,48 @@ public class ReservationServiceImpl implements ReservationService {
         if (reservation.getStatus() != ReservationStatus.CHECKED_IN) {
             throw new ConflictException("Only checked-in reservations can be checked out");
         }
+        Stay stay = stayRepository.findByReservationIdForUpdate(reservation.getId())
+                .orElseThrow(() -> new ConflictException("No active stay found for this reservation"));
+        if (stay.getActualCheckOut() != null) {
+            throw new ConflictException("This stay has already been checked out");
+        }
+
+        ReservationBalanceResponse balance = paymentLedgerService.getBalance(reservation);
+        if (!balance.isFullyPaid()) {
+            throw new ConflictException("Outstanding balance of "
+                    + balance.getOutstandingBalance() + " " + balance.getCurrency()
+                    + " must be settled before check-out");
+        }
+
+        User actor = requireUser(principal.getId());
+        Room room = stay.getRoom();
+        if (room.getStatus() != RoomStatus.OCCUPIED) {
+            throw new ConflictException("Assigned room must be OCCUPIED before check-out");
+        }
+        room.setStatus(RoomStatus.DIRTY);
+        saveRoomStatusHistory(room, RoomStatus.OCCUPIED, RoomStatus.DIRTY, actor,
+                "Guest checked out from reservation " + reservation.getBookingReference());
+
+        stay.setActualCheckOut(LocalDateTime.now(ZoneOffset.UTC));
+        stay.setCheckedOutBy(actor);
+        if (request != null && StringUtils.hasText(request.getNotes())) {
+            stay.setNotes(request.getNotes().trim());
+        }
+        stayRepository.saveAndFlush(stay);
 
         applyTransition(
                 reservation,
                 ReservationStatus.CHECKED_OUT,
-                requireUser(principal.getId()),
+                actor,
                 "Guest checked out"
         );
         notifyCustomer(reservation, NotificationType.CHECK_OUT, "Reservation checked out",
                 "Reservation " + reservation.getBookingReference() + " is checked out.");
-        return toDetailResponse(reservation);
+        return FrontDeskCheckOutResponse.builder()
+                .reservation(toDetailResponse(reservation))
+                .stay(toStayResponse(stay))
+                .balance(balance)
+                .build();
     }
 
     @Override
@@ -445,6 +626,94 @@ public class ReservationServiceImpl implements ReservationService {
     private Reservation findReservationForUpdate(String bookingReference) {
         return reservationRepository.findByBookingReferenceForUpdate(bookingReference)
                 .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+    }
+
+    private void requireAssignableReservation(Reservation reservation) {
+        if (reservation.getStatus() != ReservationStatus.CONFIRMED) {
+            throw new ConflictException("Only confirmed reservations can be assigned a room");
+        }
+        if (reservation.getRoomQuantity() == null || reservation.getRoomQuantity() != 1) {
+            throw new ConflictException("Physical room assignment currently supports one room per reservation");
+        }
+    }
+
+    private Stay assignRoom(Reservation reservation, Long roomId, String notes) {
+        Room room = lockAssignableRoom(roomId, reservation);
+        Stay stay = stayRepository.findByReservationId(reservation.getId()).orElse(null);
+        if (stay != null && stay.getActualCheckIn() != null) {
+            throw new ConflictException("Reservation has already been checked in");
+        }
+        if (stay == null) {
+            stay = new Stay();
+            stay.setReservation(reservation);
+        } else if (stay.getRoom() != null && !stay.getRoom().getId().equals(room.getId())) {
+            throw new ConflictException("Reservation already has a different room assigned");
+        }
+        stay.setRoom(room);
+        if (StringUtils.hasText(notes)) {
+            stay.setNotes(notes.trim());
+        }
+        return stayRepository.saveAndFlush(stay);
+    }
+
+    private Stay findOrAssignRoomForCheckIn(Reservation reservation, String notes) {
+        Optional<Stay> existing = stayRepository.findByReservationId(reservation.getId());
+        if (existing.isPresent()) {
+            return assignRoom(reservation, existing.get().getRoom().getId(), notes);
+        }
+        Room room = roomRepository.findAssignableRooms(
+                RoomStatus.READY, reservation.getRoomType().getId(), null, null, PageRequest.of(0, 1)
+        ).getContent().stream().findFirst()
+                .orElseThrow(() -> new ConflictException("Rooms are not ready for check-in"));
+        return assignRoom(reservation, room.getId(), notes);
+    }
+
+    private Room lockAssignableRoom(Long roomId, Reservation reservation) {
+        Room room = roomRepository.findByIdForUpdate(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Room not found with id: " + roomId));
+        if (!room.isActive()) {
+            throw new ConflictException("Room is not active");
+        }
+        if (room.getStatus() != RoomStatus.READY) {
+            throw new ConflictException("Room must be READY before it can be assigned for check-in");
+        }
+        if (!room.getRoomType().getId().equals(reservation.getRoomType().getId())) {
+            throw new BadRequestException("Selected room does not match the reserved room type");
+        }
+        if (stayRepository.existsByRoomIdAndActualCheckOutIsNullAndReservationIdNot(
+                roomId, reservation.getId())) {
+            throw new ConflictException("Room is already assigned to an active stay");
+        }
+        return room;
+    }
+
+    private void saveRoomStatusHistory(
+            Room room,
+            RoomStatus previousStatus,
+            RoomStatus newStatus,
+            User changedBy,
+            String reason
+    ) {
+        RoomStatusHistory history = new RoomStatusHistory();
+        history.setRoom(room);
+        history.setPreviousStatus(previousStatus);
+        history.setNewStatus(newStatus);
+        history.setChangedBy(changedBy);
+        history.setReason(reason);
+        roomStatusHistoryRepository.save(history);
+    }
+
+    private FrontDeskStayResponse toStayResponse(Stay stay) {
+        return FrontDeskStayResponse.builder()
+                .stayId(stay.getId())
+                .bookingReference(stay.getReservation().getBookingReference())
+                .room(roomMapper.toRoomResponse(stay.getRoom()))
+                .actualCheckIn(stay.getActualCheckIn())
+                .actualCheckOut(stay.getActualCheckOut())
+                .checkedInById(stay.getCheckedInBy() == null ? null : stay.getCheckedInBy().getId())
+                .checkedOutById(stay.getCheckedOutBy() == null ? null : stay.getCheckedOutBy().getId())
+                .notes(stay.getNotes())
+                .build();
     }
 
     private User requireUser(Long userId) {
