@@ -14,6 +14,7 @@ import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
 import com.hotel.hotel_reservation_system.dto.response.room.RoomResponse;
+import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -107,6 +109,8 @@ class ReservationServiceImplTest {
     private RoomStatusHistoryRepository roomStatusHistoryRepository;
     @Mock
     private PaymentLedgerService paymentLedgerService;
+    @Mock
+    private PasswordEncoder passwordEncoder;
 
     @InjectMocks
     private ReservationServiceImpl reservationService;
@@ -275,6 +279,135 @@ class ReservationServiceImplTest {
         reservationService.complete("RS-TEST");
         assertEquals(ReservationStatus.COMPLETED, reservation.getStatus());
         verify(notificationService, org.mockito.Mockito.atLeast(2)).notifyUser(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void createForStaffBooksOnExistingCustomerWithFrontDeskSource() {
+        CreateReservationRequest request = createRequest();
+        User staff = staff();
+        User existingCustomer = new User();
+        existingCustomer.setId(8L);
+        existingCustomer.setEmail("jane@example.com");
+        existingCustomer.setRole(UserRole.CUSTOMER);
+        existingCustomer.setActive(true);
+        RoomType roomType = roomType();
+        Reservation reservation = reservation();
+        ReservationResponse expected = ReservationResponse.builder().bookingReference("RS-TEST").build();
+        Guest savedGuest = new Guest();
+        savedGuest.setId(11L);
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff)));
+        when(operationsProperties.getHoldMinutes()).thenReturn(15);
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff));
+        when(userRepository.findByEmailIgnoreCase("jane@example.com")).thenReturn(Optional.of(existingCustomer));
+        when(userRepository.findById(8L)).thenReturn(Optional.of(existingCustomer));
+        when(roomTypeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(roomType));
+        when(availabilityService.getAvailability(1L, request.getCheckInDate(), request.getCheckOutDate()))
+                .thenReturn(AvailabilityInfoResponse.builder().availableRooms(5).build());
+        when(reservationPricingService.calculatePrice(1L, request.getCheckInDate(), request.getCheckOutDate(), 1))
+                .thenReturn(price());
+        when(reservationMapper.toEntity(request, existingCustomer, roomType)).thenReturn(reservation);
+        when(reservationRepository.existsByBookingReference(anyString())).thenReturn(false);
+        when(reservationRepository.saveAndFlush(reservation)).thenReturn(reservation);
+        when(guestRepository.save(any(Guest.class))).thenReturn(savedGuest);
+        when(reservationMapper.toResponse(reservation)).thenReturn(expected);
+
+        assertSame(expected, reservationService.createForStaff(request));
+
+        assertEquals(ReservationSource.FRONT_DESK, reservation.getSource());
+        assertSame(staff, reservation.getCreatedBy());
+        verify(userRepository, never()).saveAndFlush(any(User.class));
+    }
+
+    @Test
+    void createForStaffCreatesCustomerAccountWhenEmailIsUnknown() {
+        CreateReservationRequest request = createRequest();
+        User staff = staff();
+        RoomType roomType = roomType();
+        Reservation reservation = reservation();
+        ReservationResponse expected = ReservationResponse.builder().bookingReference("RS-TEST").build();
+        Guest savedGuest = new Guest();
+        savedGuest.setId(11L);
+        User[] createdCustomer = new User[1];
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff)));
+        when(operationsProperties.getHoldMinutes()).thenReturn(15);
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff));
+        when(userRepository.findByEmailIgnoreCase("jane@example.com")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("$2a$10$encoded-random");
+        when(userRepository.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
+            User user = invocation.getArgument(0);
+            user.setId(8L);
+            createdCustomer[0] = user;
+            return user;
+        });
+        when(userRepository.findById(8L)).thenAnswer(invocation -> Optional.of(createdCustomer[0]));
+        when(roomTypeRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(roomType));
+        when(availabilityService.getAvailability(1L, request.getCheckInDate(), request.getCheckOutDate()))
+                .thenReturn(AvailabilityInfoResponse.builder().availableRooms(5).build());
+        when(reservationPricingService.calculatePrice(1L, request.getCheckInDate(), request.getCheckOutDate(), 1))
+                .thenReturn(price());
+        when(reservationMapper.toEntity(any(), any(), any())).thenReturn(reservation);
+        when(reservationRepository.existsByBookingReference(anyString())).thenReturn(false);
+        when(reservationRepository.saveAndFlush(reservation)).thenReturn(reservation);
+        when(guestRepository.save(any(Guest.class))).thenReturn(savedGuest);
+        when(reservationMapper.toResponse(reservation)).thenReturn(expected);
+
+        assertSame(expected, reservationService.createForStaff(request));
+
+        User customer = createdCustomer[0];
+        assertNotNull(customer);
+        assertEquals(UserRole.CUSTOMER, customer.getRole());
+        assertEquals("jane@example.com", customer.getEmail());
+        assertEquals("Jane Doe", customer.getFullName());
+        assertEquals("+15551234567", customer.getPhone());
+        assertEquals("$2a$10$encoded-random", customer.getPasswordHash());
+        org.assertj.core.api.Assertions.assertThat(customer.isActive()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(customer.isEmailVerified()).isFalse();
+        assertEquals(ReservationSource.FRONT_DESK, reservation.getSource());
+        verify(passwordEncoder).encode(anyString());
+    }
+
+    @Test
+    void createForStaffRejectsStaffEmailAsGuest() {
+        CreateReservationRequest request = createRequest();
+        User staff = staff();
+        User adminAccount = staff();
+        adminAccount.setRole(UserRole.ADMIN);
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff)));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff));
+        when(userRepository.findByEmailIgnoreCase("jane@example.com")).thenReturn(Optional.of(adminAccount));
+
+        assertThrows(ConflictException.class, () -> reservationService.createForStaff(request));
+        verify(reservationRepository, never()).saveAndFlush(any());
+        verify(roomTypeRepository, never()).findByIdForUpdate(any());
+    }
+
+    @Test
+    void createForStaffRejectsInactiveCustomer() {
+        CreateReservationRequest request = createRequest();
+        User staff = staff();
+        User inactive = new User();
+        inactive.setId(8L);
+        inactive.setEmail("jane@example.com");
+        inactive.setRole(UserRole.CUSTOMER);
+        inactive.setActive(false);
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff)));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff));
+        when(userRepository.findByEmailIgnoreCase("jane@example.com")).thenReturn(Optional.of(inactive));
+
+        assertThrows(ConflictException.class, () -> reservationService.createForStaff(request));
+        verify(reservationRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void createForStaffRequiresOperationalStaff() {
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(customer())));
+
+        assertThrows(ForbiddenException.class, () -> reservationService.createForStaff(createRequest()));
+        verify(userRepository, never()).findByEmailIgnoreCase(anyString());
     }
 
     private CreateReservationRequest createRequest() {

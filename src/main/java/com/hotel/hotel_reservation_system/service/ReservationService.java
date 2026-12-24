@@ -23,6 +23,8 @@ public interface ReservationService {
 
     ReservationResponse create(CreateReservationRequest request);
 
+    ReservationResponse createForStaff(CreateReservationRequest request);
+
     PageResponse<FrontDeskReservationSummaryResponse> getExpectedArrivals(FrontDeskArrivalDepartureRequest request);
     PageResponse<FrontDeskReservationSummaryResponse> getEligibleCheckIns(FrontDeskArrivalDepartureRequest request);
     PageResponse<FrontDeskReservationSummaryResponse> getActiveStays(FrontDeskArrivalDepartureRequest request);

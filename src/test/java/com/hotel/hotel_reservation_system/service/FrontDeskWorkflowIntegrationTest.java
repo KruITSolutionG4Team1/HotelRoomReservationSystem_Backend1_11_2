@@ -1,12 +1,15 @@
 package com.hotel.hotel_reservation_system.service;
 
 import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskStayResponse;
+import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.enums.PaymentMethod;
 import com.hotel.hotel_reservation_system.enums.PaymentStatus;
 import com.hotel.hotel_reservation_system.enums.PaymentType;
@@ -79,6 +82,8 @@ class FrontDeskWorkflowIntegrationTest {
 
     @Autowired
     private ReservationService reservationService;
+    @Autowired
+    private AvailabilityService availabilityService;
     @Autowired
     private UserRepository userRepository;
     @Autowired
@@ -182,6 +187,78 @@ class FrontDeskWorkflowIntegrationTest {
                 .hasMessageContaining("room type");
         assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.CONFIRMED);
         assertThat(roomRepository.findById(otherRoom.getId()).orElseThrow().getStatus()).isEqualTo(RoomStatus.READY);
+    }
+
+    @Test
+    void staffCreatesReservationForNewGuestWithFrontDeskSourceAndReducedAvailability() {
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        room(roomType, "301", RoomStatus.READY);
+        LocalDate checkIn = LocalDate.now(ZoneOffset.UTC).plusDays(5);
+        LocalDate checkOut = checkIn.plusDays(2);
+        authenticate(staff);
+
+        CreateReservationRequest request = new CreateReservationRequest();
+        request.setRoomTypeId(roomType.getId());
+        request.setCheckInDate(checkIn);
+        request.setCheckOutDate(checkOut);
+        request.setAdults(2);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+        request.setIdempotencyKey(UUID.randomUUID().toString());
+        ReservationGuestRequest guest = new ReservationGuestRequest();
+        guest.setFullName("Walk In Guest");
+        guest.setEmail("walkin." + UUID.randomUUID() + "@example.com");
+        guest.setPhone("+85512345678");
+        request.setGuest(guest);
+
+        assertThat(availabilityService.getAvailability(roomType.getId(), checkIn, checkOut).getAvailableRooms())
+                .isEqualTo(1);
+
+        ReservationResponse created = reservationService.createForStaff(request);
+        assertThat(created.getBookingReference()).startsWith("RS-");
+
+        Reservation saved = reservationRepository.findByBookingReference(created.getBookingReference()).orElseThrow();
+        assertThat(saved.getSource()).isEqualTo(ReservationSource.FRONT_DESK);
+        assertThat(saved.getCreatedBy().getId()).isEqualTo(staff.getId());
+        assertThat(saved.getStatus()).isEqualTo(ReservationStatus.PENDING);
+
+        User customer = userRepository.findByEmailIgnoreCase(guest.getEmail()).orElseThrow();
+        assertThat(customer.getRole()).isEqualTo(UserRole.CUSTOMER);
+        assertThat(customer.isActive()).isTrue();
+        assertThat(customer.isEmailVerified()).isFalse();
+
+        assertThat(availabilityService.getAvailability(roomType.getId(), checkIn, checkOut).getAvailableRooms())
+                .isZero();
+
+        ReservationResponse duplicate = reservationService.createForStaff(request);
+        assertThat(duplicate.getBookingReference()).isEqualTo(created.getBookingReference());
+        assertThat(reservationRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void staffCannotBookWithStaffEmailAsGuest() {
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        User otherStaff = user("otherstaff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        authenticate(staff);
+
+        CreateReservationRequest request = new CreateReservationRequest();
+        request.setRoomTypeId(roomType.getId());
+        request.setCheckInDate(LocalDate.now(ZoneOffset.UTC).plusDays(6));
+        request.setCheckOutDate(LocalDate.now(ZoneOffset.UTC).plusDays(8));
+        request.setAdults(1);
+        request.setRoomQuantity(1);
+        ReservationGuestRequest guest = new ReservationGuestRequest();
+        guest.setFullName("Staff Person");
+        guest.setEmail(otherStaff.getEmail());
+        guest.setPhone("+85512345678");
+        request.setGuest(guest);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> reservationService.createForStaff(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("staff or admin");
+        assertThat(reservationRepository.count()).isZero();
     }
 
     private void settle(Reservation reservation, User staff) {

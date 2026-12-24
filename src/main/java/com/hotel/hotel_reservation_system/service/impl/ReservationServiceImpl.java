@@ -10,6 +10,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGu
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationQuoteResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
+import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
@@ -63,6 +64,7 @@ import org.springframework.data.domain.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -101,6 +103,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final StayRepository stayRepository;
     private final RoomStatusHistoryRepository roomStatusHistoryRepository;
     private final PaymentLedgerService paymentLedgerService;
+    private final PasswordEncoder passwordEncoder;
 
     @Override
     public ReservationQuoteResponse quote(ReservationQuoteRequest request) {
@@ -154,7 +157,67 @@ public class ReservationServiceImpl implements ReservationService {
         }
         validateGuestRequest(guestRequest);
 
-        return createReservation(request, principal.getId(), guestRequest, request.getIdempotencyKey());
+        return createReservation(
+                request,
+                principal.getId(),
+                guestRequest,
+                request.getIdempotencyKey(),
+                requireUser(principal.getId()),
+                ReservationSource.WEBSITE
+        );
+    }
+
+    @Override
+    @Transactional
+    public ReservationResponse createForStaff(CreateReservationRequest request) {
+        CustomUserDetails principal = requirePrincipal();
+        requireOperationalStaff(principal);
+
+        bookingPolicyService.validateStayDates(request.getCheckInDate(), request.getCheckOutDate());
+        bookingPolicyService.validateGuestCounts(request.getAdults(), request.getChildren());
+        bookingPolicyService.validateRoomQuantity(request.getRoomQuantity());
+
+        ReservationGuestRequest guestRequest = request.getGuest();
+        if (guestRequest == null) {
+            throw new BadRequestException("Guest details are required");
+        }
+        validateGuestRequest(guestRequest);
+
+        User staff = requireUser(principal.getId());
+        User customer = resolveStaffAssistedCustomer(guestRequest);
+        return createReservation(
+                request,
+                customer.getId(),
+                guestRequest,
+                request.getIdempotencyKey(),
+                staff,
+                ReservationSource.FRONT_DESK
+        );
+    }
+
+    private User resolveStaffAssistedCustomer(ReservationGuestRequest guestRequest) {
+        String email = guestRequest.getEmail().trim();
+        Optional<User> existing = userRepository.findByEmailIgnoreCase(email);
+        if (existing.isPresent()) {
+            User user = existing.get();
+            if (user.getRole() != UserRole.CUSTOMER) {
+                throw new ConflictException("Booking email belongs to a staff or admin account");
+            }
+            if (!user.isActive()) {
+                throw new ConflictException("Customer account is inactive");
+            }
+            return user;
+        }
+        User user = new User();
+        user.setEmail(email);
+        user.setFullName(guestRequest.getFullName().trim());
+        user.setPhone(guestRequest.getPhone().trim());
+        user.setPasswordHash(passwordEncoder.encode(UUID.randomUUID().toString()));
+        user.setRole(UserRole.CUSTOMER);
+        user.setActive(true);
+        user.setEmailVerified(false);
+        user.setTelegramNotificationsEnabled(false);
+        return userRepository.saveAndFlush(user);
     }
 
     @Override
@@ -474,7 +537,9 @@ public class ReservationServiceImpl implements ReservationService {
             CreateReservationRequest request,
             Long customerId,
             ReservationGuestRequest guestRequest,
-            String idempotencyKey
+            String idempotencyKey,
+            User createdBy,
+            ReservationSource source
     ) {
         RoomType roomType = roomTypeRepository.findByIdForUpdate(request.getRoomTypeId())
                 .orElseThrow(() -> new ResourceNotFoundException("Room type not found"));
@@ -517,15 +582,16 @@ public class ReservationServiceImpl implements ReservationService {
 
         Reservation reservation = reservationMapper.toEntity(request, customer, roomType);
         reservationMapper.applyPrice(reservation, price);
+        reservation.setSource(source);
         reservation.setBookingReference(generateBookingReference());
         reservation.setPendingExpiresAt(
                 LocalDateTime.now(ZoneOffset.UTC).plusMinutes(operationsProperties.getHoldMinutes())
         );
-        reservation.setCreatedBy(customer);
+        reservation.setCreatedBy(createdBy);
 
         Reservation saved = saveReservation(reservation, customer, idempotencyKey);
         savePrimaryGuest(saved, guestRequest);
-        saveStatusHistory(saved, null, saved.getStatus(), customer, "Reservation created");
+        saveStatusHistory(saved, null, saved.getStatus(), createdBy, "Reservation created");
         notifyCustomer(saved, NotificationType.RESERVATION, "Reservation created",
                 "Reservation " + saved.getBookingReference() + " was created.");
         return reservationMapper.toResponse(saved);
