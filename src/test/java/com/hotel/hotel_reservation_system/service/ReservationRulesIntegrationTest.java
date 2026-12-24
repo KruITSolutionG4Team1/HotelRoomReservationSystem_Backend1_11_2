@@ -261,6 +261,61 @@ class ReservationRulesIntegrationTest {
     }
 
     @Test
+    void invalidLifecycleTransitionsAreRejectedAndStatusIsPreserved() {
+        User customer = customer();
+        User frontDesk = staff(StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType(2);
+
+        Reservation checkedIn = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(20),
+                LocalDate.now(ZoneOffset.UTC).plusDays(22),
+                ReservationStatus.CHECKED_IN,
+                null
+        );
+        Reservation canceled = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(25),
+                LocalDate.now(ZoneOffset.UTC).plusDays(27),
+                ReservationStatus.CANCELED,
+                null
+        );
+        Reservation checkedOut = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(30),
+                LocalDate.now(ZoneOffset.UTC).plusDays(32),
+                ReservationStatus.CHECKED_OUT,
+                null
+        );
+
+        authenticate(frontDesk);
+        assertThatThrownBy(() -> reservationService.cancel(checkedIn.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("cannot be canceled");
+        assertThatThrownBy(() -> reservationService.checkIn(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only confirmed");
+        assertThatThrownBy(() -> reservationService.checkIn(checkedOut.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only confirmed");
+        assertThatThrownBy(() -> reservationService.checkOut(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> reservationService.confirm(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only pending");
+
+        assertThat(reservationRepository.findByBookingReference(checkedIn.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(reservationRepository.findByBookingReference(canceled.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CANCELED);
+        assertThat(reservationRepository.findByBookingReference(checkedOut.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CHECKED_OUT);
+    }
+
+    @Test
     void housekeepingStaffCanViewReservationDetails() {
         User customer = customer();
         User staff = staff(StaffDuty.HOUSEKEEPING);

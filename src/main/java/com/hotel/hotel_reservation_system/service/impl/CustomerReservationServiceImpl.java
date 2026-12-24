@@ -12,6 +12,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdow
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.PaymentStatus;
+import com.hotel.hotel_reservation_system.enums.ReservationLifecycle;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
@@ -164,6 +165,7 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
         }
 
         ReservationStatus fromStatus = reservation.getStatus();
+        ReservationLifecycle.assertTransition(fromStatus, ReservationStatus.CANCELED);
         String reason = normalizeReason(request == null ? null : request.getReason(), "Canceled by customer");
         reservation.setStatus(ReservationStatus.CANCELED);
         reservation.setCanceledBy(getCurrentUser(customerId));

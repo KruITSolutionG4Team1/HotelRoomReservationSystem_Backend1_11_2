@@ -14,6 +14,7 @@ import com.hotel.hotel_reservation_system.dto.request.reservation.FrontDeskReser
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskReservationSummaryResponse;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
+import com.hotel.hotel_reservation_system.enums.ReservationLifecycle;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
@@ -677,6 +678,7 @@ public class ReservationServiceImpl implements ReservationService {
             String reason
     ) {
         ReservationStatus previousStatus = reservation.getStatus();
+        ReservationLifecycle.assertTransition(previousStatus, newStatus);
         reservation.setStatus(newStatus);
         if (newStatus != ReservationStatus.PENDING) {
             reservation.setPendingExpiresAt(null);
