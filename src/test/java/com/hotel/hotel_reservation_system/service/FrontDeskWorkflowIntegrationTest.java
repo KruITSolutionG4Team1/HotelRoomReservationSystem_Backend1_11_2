@@ -59,6 +59,12 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -483,6 +489,60 @@ class FrontDeskWorkflowIntegrationTest {
 
         assertThat(refund.getRefundStatus()).isEqualTo(RefundStatus.PENDING);
         assertThat(refund.getAmount()).isEqualByComparingTo(reservation.getTotalAmount());
+    }
+
+    @Test
+    void concurrentRoomAssignmentAllowsOnlyOneWinner() throws Exception {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "601", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation first = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        Reservation second = reservation(customer, roomType, today.plusDays(5), today.plusDays(7));
+        authenticate(staff);
+
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<FrontDeskStayResponse> firstAssign = executor.submit(() -> {
+                authenticate(staff);
+                start.await();
+                AssignRoomRequest request = new AssignRoomRequest();
+                request.setRoomId(room.getId());
+                return reservationService.assignRoom(first.getBookingReference(), request);
+            });
+            Future<FrontDeskStayResponse> secondAssign = executor.submit(() -> {
+                authenticate(staff);
+                start.await();
+                AssignRoomRequest request = new AssignRoomRequest();
+                request.setRoomId(room.getId());
+                return reservationService.assignRoom(second.getBookingReference(), request);
+            });
+            start.countDown();
+
+            int successes = 0;
+            int conflicts = 0;
+            for (Future<FrontDeskStayResponse> future : List.of(firstAssign, secondAssign)) {
+                try {
+                    future.get(30, TimeUnit.SECONDS);
+                    successes++;
+                } catch (ExecutionException exception) {
+                    if (exception.getCause() instanceof ConflictException) {
+                        conflicts++;
+                    } else {
+                        throw exception;
+                    }
+                }
+            }
+
+            assertThat(successes).isEqualTo(1);
+            assertThat(conflicts).isEqualTo(1);
+            assertThat(stayRepository.count()).isEqualTo(1);
+            assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isTrue();
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private void settle(Reservation reservation, User staff) {

@@ -10,6 +10,7 @@ import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.RoomTypeCategory;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
+import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.Room;
@@ -350,6 +351,37 @@ class ReservationRulesIntegrationTest {
                 .isEqualTo(ReservationStatus.CANCELED);
         assertThat(reservationRepository.findByBookingReference(checkedOut.getBookingReference()).orElseThrow().getStatus())
                 .isEqualTo(ReservationStatus.CHECKED_OUT);
+    }
+
+    @Test
+    void failedModificationRollsBackInMemoryChanges() {
+        User customer = customer();
+        RoomType roomType = roomType(2);
+        room(roomType, RoomStatus.READY);
+        LocalDate checkIn = LocalDate.now(ZoneOffset.UTC).plusDays(40);
+        Reservation reservation = saveReservation(customer, roomType, checkIn, checkIn.plusDays(2),
+                ReservationStatus.CONFIRMED, null);
+
+        authenticate(customer);
+        UpdateReservationRequest request = new UpdateReservationRequest();
+        request.setCheckInDate(checkIn.plusDays(5));
+        request.setCheckOutDate(checkIn.plusDays(8));
+        request.setAdults(1);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+        ReservationGuestRequest invalidGuest = new ReservationGuestRequest();
+        invalidGuest.setFullName("Partial Update");
+        invalidGuest.setEmail("partial@example.com");
+        request.setGuest(invalidGuest);
+
+        assertThatThrownBy(() -> customerReservationService.modifyReservation(reservation.getBookingReference(), request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("phone");
+
+        Reservation reloaded = reservationRepository.findByBookingReference(reservation.getBookingReference()).orElseThrow();
+        assertThat(reloaded.getCheckInDate()).isEqualTo(checkIn);
+        assertThat(reloaded.getCheckOutDate()).isEqualTo(checkIn.plusDays(2));
+        assertThat(reloaded.getRoomQuantity()).isEqualTo(1);
     }
 
     @Test
