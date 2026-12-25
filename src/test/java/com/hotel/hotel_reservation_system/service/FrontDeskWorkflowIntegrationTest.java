@@ -520,6 +520,28 @@ class FrontDeskWorkflowIntegrationTest {
     }
 
     @Test
+    void sequentialOverlappingAssignmentConflicts() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "602", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation first = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        Reservation second = reservation(customer, roomType, today.plusDays(2), today.plusDays(4));
+        authenticate(staff);
+
+        AssignRoomRequest request = new AssignRoomRequest();
+        request.setRoomId(room.getId());
+        reservationService.assignRoom(first.getBookingReference(), request);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> reservationService.assignRoom(second.getBookingReference(), request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already assigned");
+        assertThat(stayRepository.count()).isEqualTo(1);
+    }
+
+    @Test
     void concurrentRoomAssignmentAllowsOnlyOneWinner() throws Exception {
         User customer = user("customer", UserRole.CUSTOMER, null);
         User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
@@ -527,7 +549,7 @@ class FrontDeskWorkflowIntegrationTest {
         Room room = room(roomType, "601", RoomStatus.READY);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
         Reservation first = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
-        Reservation second = reservation(customer, roomType, today.plusDays(5), today.plusDays(7));
+        Reservation second = reservation(customer, roomType, today.plusDays(2), today.plusDays(4));
         authenticate(staff);
 
         CountDownLatch start = new CountDownLatch(1);

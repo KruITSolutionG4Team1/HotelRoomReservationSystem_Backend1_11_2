@@ -772,11 +772,11 @@ public class ReservationServiceImpl implements ReservationService {
         if (existing.isPresent()) {
             return assignRoom(reservation, existing.get().getRoom().getId(), notes, actor);
         }
-        Room room = roomRepository.findAssignableRooms(
+        Room room = roomRepository.findAssignableRoomsForStay(
                 RoomStatus.READY,
                 reservation.getRoomType().getId(),
-                null,
-                null,
+                reservation.getCheckInDate(),
+                reservation.getCheckOutDate(),
                 PageRequest.of(0, 1, Sort.by(Sort.Direction.ASC, "roomNumber"))
         ).getContent().stream().findFirst()
                 .orElseThrow(() -> new ConflictException("Rooms are not ready for check-in"));
@@ -795,8 +795,9 @@ public class ReservationServiceImpl implements ReservationService {
         if (!room.getRoomType().getId().equals(reservation.getRoomType().getId())) {
             throw new BadRequestException("Selected room does not match the reserved room type");
         }
-        if (stayRepository.existsByRoomIdAndActualCheckOutIsNullAndReservationIdNot(
-                roomId, reservation.getId())) {
+        if (stayRepository.existsOverlappingActiveStay(
+                roomId, reservation.getId(),
+                reservation.getCheckInDate(), reservation.getCheckOutDate())) {
             throw new ConflictException("Room is already assigned to an active stay");
         }
         return room;

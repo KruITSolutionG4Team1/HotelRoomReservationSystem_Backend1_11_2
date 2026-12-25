@@ -84,4 +84,23 @@ public interface RoomRepository extends JpaRepository<Room, Long>, JpaSpecificat
             @Param("floorNumber") Integer floorNumber,
             Pageable pageable
     );
+
+    @EntityGraph(attributePaths = {"roomType"})
+    @Query("""
+            select r from Room r
+            where r.active = true
+              and r.status = :status
+              and (:roomTypeId is null or r.roomType.id = :roomTypeId)
+              and not exists (select s from Stay s
+                              where s.room = r and s.actualCheckOut is null
+                                and s.reservation.checkInDate < :checkOutDate
+                                and s.reservation.checkOutDate > :checkInDate)
+            """)
+    Page<Room> findAssignableRoomsForStay(
+            @Param("status") RoomStatus status,
+            @Param("roomTypeId") Long roomTypeId,
+            @Param("checkInDate") java.time.LocalDate checkInDate,
+            @Param("checkOutDate") java.time.LocalDate checkOutDate,
+            Pageable pageable
+    );
 }

@@ -601,6 +601,29 @@ class ReservationServiceImplTest {
     }
 
     @Test
+    void assignRoomRejectsOverlappingActiveStay() {
+        Reservation reservation = confirmedReservation();
+        reservation.setCheckInDate(LocalDate.now(ZoneOffset.UTC));
+        reservation.setCheckOutDate(LocalDate.now(ZoneOffset.UTC).plusDays(2));
+        Room room = readyRoom(3L, 1L, RoomStatus.READY);
+        AssignRoomRequest request = new AssignRoomRequest();
+        request.setRoomId(3L);
+
+        when(currentUserProvider.principal()).thenReturn(Optional.of(new CustomUserDetails(staff())));
+        when(userRepository.findById(9L)).thenReturn(Optional.of(staff()));
+        when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
+        when(roomRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(room));
+        when(stayRepository.existsOverlappingActiveStay(
+                org.mockito.ArgumentMatchers.eq(3L),
+                org.mockito.ArgumentMatchers.eq(reservation.getId()),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(true);
+
+        assertThrows(ConflictException.class, () -> reservationService.assignRoom("RS-TEST", request));
+        verify(stayRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void checkInWithRoomCreatesStayAndOccupiesRoom() {
         Reservation reservation = confirmedReservation();
         reservation.setCheckInDate(LocalDate.now(ZoneOffset.UTC));
@@ -617,7 +640,11 @@ class ReservationServiceImplTest {
         when(reservationRepository.findByBookingReferenceForUpdate("RS-TEST")).thenReturn(Optional.of(reservation));
         when(userRepository.findById(9L)).thenReturn(Optional.of(staff()));
         when(roomRepository.findByIdForUpdate(3L)).thenReturn(Optional.of(room));
-        when(stayRepository.existsByRoomIdAndActualCheckOutIsNullAndReservationIdNot(3L, reservation.getId())).thenReturn(false);
+        when(stayRepository.existsOverlappingActiveStay(
+                org.mockito.ArgumentMatchers.eq(3L),
+                org.mockito.ArgumentMatchers.eq(reservation.getId()),
+                org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenReturn(false);
         when(stayRepository.findByReservationId(reservation.getId())).thenReturn(Optional.empty());
         when(stayRepository.saveAndFlush(any())).thenReturn(stay);
         when(reservationGuestRepository.findPrimaryByReservationId(any())).thenReturn(Optional.empty());

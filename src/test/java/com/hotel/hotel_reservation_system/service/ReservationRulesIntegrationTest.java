@@ -1,5 +1,6 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.UpdateReservationRequest;
@@ -242,6 +243,44 @@ class ReservationRulesIntegrationTest {
         var checkedIn = reservationService.checkIn(reservation.getBookingReference());
         assertThat(checkedIn.getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
         assertThat(checkedIn.getTimeline()).last().extracting("status").isEqualTo(ReservationStatus.CHECKED_IN);
+    }
+
+    @Test
+    void checkInIgnoresNonOverlappingFutureAssignment() {
+        User customer = customer();
+        User frontDesk = staff(StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType(2);
+        Room room = room(roomType, RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+        Reservation future = saveReservation(
+                customer,
+                roomType,
+                today.plusMonths(2),
+                today.plusMonths(2).plusDays(2),
+                ReservationStatus.CONFIRMED,
+                null
+        );
+        AssignRoomRequest assign = new AssignRoomRequest();
+        assign.setRoomId(room.getId());
+        authenticate(frontDesk);
+        reservationService.assignRoom(future.getBookingReference(), assign);
+
+        Reservation arriving = saveReservation(
+                customer,
+                roomType,
+                today,
+                today.plusDays(1),
+                ReservationStatus.PENDING,
+                LocalDateTime.now(ZoneOffset.UTC).plusMinutes(15)
+        );
+        reservationService.confirm(arriving.getBookingReference());
+
+        var checkedIn = reservationService.checkIn(arriving.getBookingReference());
+
+        assertThat(checkedIn.getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus())
+                .isEqualTo(RoomStatus.OCCUPIED);
     }
 
     @Test

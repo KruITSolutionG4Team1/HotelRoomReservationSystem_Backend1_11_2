@@ -180,7 +180,7 @@ class RoomServiceImplTest {
 
         Room room = room(RoomStatus.OCCUPIED);
         when(roomRepository.findById(1L)).thenReturn(Optional.of(room));
-        when(stayRepository.existsByRoomIdAndActualCheckOutIsNull(1L)).thenReturn(true);
+        when(stayRepository.existsInHouseGuest(1L)).thenReturn(true);
 
         assertThrows(ConflictException.class,
                 () -> roomService.updateStatus(1L, RoomStatus.CLEANING, "Stayover clean"));
