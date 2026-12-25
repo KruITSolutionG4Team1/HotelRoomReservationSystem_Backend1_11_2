@@ -140,6 +140,7 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
         applyGuestUpdate(reservation, request.getGuest());
 
         Reservation saved = reservationRepository.save(reservation);
+        releaseStayIfAssignmentInvalid(saved, targetRoomType, request.getRoomQuantity());
         saveStatusHistory(saved, saved.getStatus(), saved.getStatus(), getCurrentUser(customerId),
                 normalizeReason(request.getReason(), "Reservation modified by customer"));
         notifyCustomer(customerId, NotificationType.RESERVATION, "Reservation modified",
@@ -290,6 +291,15 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
                 .map(link -> reservationMapper.toGuestResponse(link.getGuest()))
                 .orElse(null);
         return reservationMapper.toMyDetail(reservation, reservationMapper.toPaymentSummary(latestPayment), guest, history);
+    }
+
+    private void releaseStayIfAssignmentInvalid(Reservation reservation, RoomType targetRoomType, Integer roomQuantity) {
+        stayRepository.findByReservationId(reservation.getId())
+                .filter(stay -> stay.getActualCheckIn() == null)
+                .filter(stay -> !targetRoomType.getId().equals(stay.getRoom().getRoomType().getId())
+                        || roomQuantity == null
+                        || roomQuantity != 1)
+                .ifPresent(stayRepository::delete);
     }
 
     private void releaseStayIfNotCheckedIn(Reservation reservation) {

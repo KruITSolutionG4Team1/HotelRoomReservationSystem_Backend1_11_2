@@ -1,10 +1,12 @@
 package com.hotel.hotel_reservation_system.service;
 
 import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.UpdateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.AvailableRoomRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CheckInRequest;
+import com.hotel.hotel_reservation_system.dto.request.refund.CreateRefundRequest;
 import com.hotel.hotel_reservation_system.dto.response.reservation.BookingCancellationResultResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckInResponse;
 import com.hotel.hotel_reservation_system.dto.response.reservation.FrontDeskCheckOutResponse;
@@ -14,6 +16,7 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationRe
 import com.hotel.hotel_reservation_system.enums.PaymentMethod;
 import com.hotel.hotel_reservation_system.enums.PaymentStatus;
 import com.hotel.hotel_reservation_system.enums.PaymentType;
+import com.hotel.hotel_reservation_system.enums.RefundStatus;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.enums.RoomStatus;
@@ -22,6 +25,8 @@ import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
 import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
+import com.hotel.hotel_reservation_system.model.Payment;
+import com.hotel.hotel_reservation_system.dto.response.refund.RefundResponse;
 import com.hotel.hotel_reservation_system.model.Payment;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.Room;
@@ -85,6 +90,8 @@ class FrontDeskWorkflowIntegrationTest {
     private ReservationService reservationService;
     @Autowired
     private CustomerReservationService customerReservationService;
+    @Autowired
+    private RefundService refundService;
     @Autowired
     private AvailabilityService availabilityService;
     @Autowired
@@ -379,6 +386,103 @@ class FrontDeskWorkflowIntegrationTest {
         assertThat(checkedIn.getReservation().getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
         assertThat(checkedIn.getStay().getRoom().getRoomNumber()).startsWith("901");
         assertThat(checkedIn.getStay().getAssignedById()).isEqualTo(staff.getId());
+    }
+
+    @Test
+    void modificationChangingRoomTypeReleasesAssignedStay() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType typeA = roomType();
+        RoomType typeB = roomType();
+        Room roomA = room(typeA, "501", RoomStatus.READY);
+        room(typeB, "502", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, typeA, today.plusDays(1), today.plusDays(3));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(roomA.getId());
+        reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(roomA.getId())).isTrue();
+
+        authenticate(customer);
+        UpdateReservationRequest update = new UpdateReservationRequest();
+        update.setCheckInDate(today.plusDays(5));
+        update.setCheckOutDate(today.plusDays(7));
+        update.setAdults(1);
+        update.setChildren(0);
+        update.setRoomQuantity(1);
+        update.setRoomTypeId(typeB.getId());
+        customerReservationService.modifyReservation(reservation.getBookingReference(), update);
+
+        assertThat(reservationRepository.findByBookingReference(reservation.getBookingReference()).orElseThrow()
+                .getRoomType().getId()).isEqualTo(typeB.getId());
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(roomA.getId())).isFalse();
+
+        authenticate(staff);
+        assertThat(reservationService.getAssignableRooms(new AvailableRoomRequest()).getItems())
+                .extracting("id")
+                .contains(roomA.getId());
+    }
+
+    @Test
+    void modificationKeepingRoomTypePreservesAssignedStay() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "503", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+
+        authenticate(customer);
+        UpdateReservationRequest update = new UpdateReservationRequest();
+        update.setCheckInDate(today.plusDays(5));
+        update.setCheckOutDate(today.plusDays(7));
+        update.setAdults(1);
+        update.setChildren(0);
+        update.setRoomQuantity(1);
+        customerReservationService.modifyReservation(reservation.getBookingReference(), update);
+
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isTrue();
+
+        authenticate(staff);
+        assertThat(reservationService.getStay(reservation.getBookingReference()).getRoom().getId())
+                .isEqualTo(room.getId());
+    }
+
+    @Test
+    void cancellationWithPaymentAllowsRefundCoordination() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        room(roomType, "504", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        authenticate(staff);
+        settle(reservation, staff);
+
+        reservationService.cancel(reservation.getBookingReference());
+        assertThat(reservationRepository.findByBookingReference(reservation.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CANCELED);
+
+        Payment payment = paymentRepository.findByReservationIdOrderByCreatedAtDesc(reservation.getId()).get(0);
+        authenticate(customer);
+        CreateRefundRequest refundRequest = new CreateRefundRequest();
+        refundRequest.setBookingReference(reservation.getBookingReference());
+        refundRequest.setPaymentId(payment.getId());
+        refundRequest.setAmount(reservation.getTotalAmount());
+        refundRequest.setReason("Canceled by customer");
+        refundRequest.setRequestKey(UUID.randomUUID().toString());
+
+        RefundResponse refund = refundService.submit(refundRequest);
+
+        assertThat(refund.getRefundStatus()).isEqualTo(RefundStatus.PENDING);
+        assertThat(refund.getAmount()).isEqualByComparingTo(reservation.getTotalAmount());
     }
 
     private void settle(Reservation reservation, User staff) {
