@@ -9,7 +9,10 @@ import com.hotel.hotel_reservation_system.enums.UserRole;
 import java.time.LocalDateTime;
 import java.util.List;
 
-public interface UserRepository extends JpaRepository<User, Long> {
+public interface UserRepository extends JpaRepository<User, Long>,
+        org.springframework.data.jpa.repository.JpaSpecificationExecutor<User> {
+
+    long countByRoleInAndActiveTrue(java.util.Collection<com.hotel.hotel_reservation_system.enums.UserRole> roles);
     Optional<User> findByEmailIgnoreCase(String email);
     boolean existsByEmailIgnoreCase(String email);
     List<User> findByEmailVerifiedFalseAndRoleAndCreatedAtBefore(UserRole role, LocalDateTime createdBefore);
