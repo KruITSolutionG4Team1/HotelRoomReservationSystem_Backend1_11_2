@@ -462,6 +462,34 @@ class FrontDeskWorkflowIntegrationTest {
     }
 
     @Test
+    void modificationIncreasingRoomQuantityReleasesAssignedStay() {
+        User customer = user("customer", UserRole.CUSTOMER, null);
+        User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType();
+        Room room = room(roomType, "505", RoomStatus.READY);
+        room(roomType, "506", RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Reservation reservation = reservation(customer, roomType, today.plusDays(1), today.plusDays(3));
+        authenticate(staff);
+
+        AssignRoomRequest assignRequest = new AssignRoomRequest();
+        assignRequest.setRoomId(room.getId());
+        reservationService.assignRoom(reservation.getBookingReference(), assignRequest);
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isTrue();
+
+        authenticate(customer);
+        UpdateReservationRequest update = new UpdateReservationRequest();
+        update.setCheckInDate(today.plusDays(1));
+        update.setCheckOutDate(today.plusDays(3));
+        update.setAdults(2);
+        update.setChildren(0);
+        update.setRoomQuantity(2);
+        customerReservationService.modifyReservation(reservation.getBookingReference(), update);
+
+        assertThat(stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())).isFalse();
+    }
+
+    @Test
     void cancellationWithPaymentAllowsRefundCoordination() {
         User customer = user("customer", UserRole.CUSTOMER, null);
         User staff = user("staff", UserRole.STAFF, StaffDuty.FRONT_DESK);
