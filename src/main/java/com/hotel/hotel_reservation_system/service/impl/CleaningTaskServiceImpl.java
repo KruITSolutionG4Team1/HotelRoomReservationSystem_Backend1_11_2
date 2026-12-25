@@ -22,6 +22,7 @@ import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.CleaningTaskService;
+import com.hotel.hotel_reservation_system.service.RoomService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -56,6 +57,7 @@ public class CleaningTaskServiceImpl implements CleaningTaskService {
     private final RoomRepository roomRepository;
     private final UserRepository userRepository;
     private final CurrentUserProvider currentUserProvider;
+    private final RoomService roomService;
 
     @Override
     @Transactional(readOnly = true)
@@ -141,7 +143,12 @@ public class CleaningTaskServiceImpl implements CleaningTaskService {
         task.setStatus(CleaningTaskStatus.IN_PROGRESS);
         task.setStartedBy(currentUser());
         task.setStartedAt(now());
-        return toResponse(cleaningTaskRepository.save(task));
+        CleaningTask saved = cleaningTaskRepository.save(task);
+        if (saved.getRoom().getStatus() == RoomStatus.DIRTY) {
+            roomService.updateStatus(saved.getRoom().getId(), RoomStatus.CLEANING,
+                    "Cleaning task #" + saved.getId() + " started");
+        }
+        return toResponse(saved);
     }
 
     @Override
@@ -156,7 +163,12 @@ public class CleaningTaskServiceImpl implements CleaningTaskService {
         task.setStatus(CleaningTaskStatus.COMPLETED);
         task.setCompletedBy(currentUser());
         task.setCompletedAt(now());
-        return toResponse(cleaningTaskRepository.save(task));
+        CleaningTask saved = cleaningTaskRepository.save(task);
+        if (saved.getRoom().getStatus() == RoomStatus.CLEANING) {
+            roomService.updateStatus(saved.getRoom().getId(), RoomStatus.READY,
+                    "Cleaning task #" + saved.getId() + " completed");
+        }
+        return toResponse(saved);
     }
 
     @Override

@@ -22,6 +22,7 @@ import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.repository.RoomInventoryProjection;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
@@ -52,7 +53,7 @@ public class RoomServiceImpl implements RoomService {
     static {
         ALLOWED_TRANSITIONS.put(RoomStatus.READY, EnumSet.of(RoomStatus.OCCUPIED, RoomStatus.DIRTY, RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.OCCUPIED, EnumSet.of(RoomStatus.DIRTY, RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
-        ALLOWED_TRANSITIONS.put(RoomStatus.DIRTY, EnumSet.of(RoomStatus.CLEANING, RoomStatus.MAINTENANCE, RoomStatus.READY));
+        ALLOWED_TRANSITIONS.put(RoomStatus.DIRTY, EnumSet.of(RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.CLEANING, EnumSet.of(RoomStatus.READY, RoomStatus.DIRTY, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.MAINTENANCE, EnumSet.of(RoomStatus.READY, RoomStatus.DIRTY, RoomStatus.CLEANING));
     }
@@ -72,6 +73,7 @@ public class RoomServiceImpl implements RoomService {
     private final RoomMapper roomMapper;
     private final CurrentUserProvider currentUserProvider;
     private final UserRepository userRepository;
+    private final StayRepository stayRepository;
 
     @Override
     @Transactional
@@ -160,6 +162,10 @@ public class RoomServiceImpl implements RoomService {
         RoomStatus currentStatus = room.getStatus();
         if (currentStatus == status) {
             throw new ConflictException("Room is already in status " + status);
+        }
+        if (stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())) {
+            throw new ConflictException(
+                    "Room has an active stay; status changes are managed by check-in and check-out");
         }
 
         Set<RoomStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(currentStatus, Set.of());

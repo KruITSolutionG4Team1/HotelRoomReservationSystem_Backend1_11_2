@@ -31,6 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -49,13 +50,15 @@ class RoomServiceImplTest {
     private CurrentUserProvider currentUserProvider;
     @Mock
     private UserRepository userRepository;
+    @Mock
+    private com.hotel.hotel_reservation_system.repository.StayRepository stayRepository;
 
     private RoomServiceImpl roomService;
 
     @BeforeEach
     void setUp() {
         roomService = new RoomServiceImpl(roomRepository, roomTypeRepository, roomStatusHistoryRepository,
-                roomMapper, currentUserProvider, userRepository);
+                roomMapper, currentUserProvider, userRepository, stayRepository);
     }
 
     @Test
@@ -129,6 +132,32 @@ class RoomServiceImplTest {
         roomService.updateStatus(1L, RoomStatus.MAINTENANCE, "Repair");
 
         assertEquals(RoomStatus.MAINTENANCE, room.getStatus());
+    }
+
+    @Test
+    void dirtyRoomCannotBeMarkedReadyDirectly() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(principal(UserRole.STAFF, StaffDuty.HOUSEKEEPING));
+
+        Room room = room(RoomStatus.DIRTY);
+        when(roomRepository.findById(1L)).thenReturn(Optional.of(room));
+
+        assertThrows(ConflictException.class,
+                () -> roomService.updateStatus(1L, RoomStatus.READY, null));
+        assertEquals(RoomStatus.DIRTY, room.getStatus());
+    }
+
+    @Test
+    void roomWithActiveStayCannotChangeStatusManually() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(principal(UserRole.ADMIN, null));
+
+        Room room = room(RoomStatus.OCCUPIED);
+        when(roomRepository.findById(1L)).thenReturn(Optional.of(room));
+        when(stayRepository.existsByRoomIdAndActualCheckOutIsNull(1L)).thenReturn(true);
+
+        assertThrows(ConflictException.class,
+                () -> roomService.updateStatus(1L, RoomStatus.CLEANING, "Stayover clean"));
+        assertEquals(RoomStatus.OCCUPIED, room.getStatus());
+        verify(roomStatusHistoryRepository, never()).save(any());
     }
 
     @Test
