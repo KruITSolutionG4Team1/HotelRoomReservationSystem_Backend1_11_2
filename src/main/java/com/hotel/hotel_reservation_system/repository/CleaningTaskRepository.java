@@ -16,6 +16,8 @@ import java.util.Optional;
 public interface CleaningTaskRepository
         extends JpaRepository<CleaningTask, Long>, JpaSpecificationExecutor<CleaningTask> {
 
+    long countByStatusIn(java.util.Collection<com.hotel.hotel_reservation_system.enums.CleaningTaskStatus> statuses);
+
     Optional<CleaningTask> findFirstByRoomIdAndStatusInOrderByIdDesc(
             Long roomId,
             Collection<CleaningTaskStatus> statuses

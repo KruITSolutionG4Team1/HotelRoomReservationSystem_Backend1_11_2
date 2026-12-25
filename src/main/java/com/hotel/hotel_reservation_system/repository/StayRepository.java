@@ -13,6 +13,9 @@ import java.util.Optional;
 
 public interface StayRepository extends JpaRepository<Stay, Long> {
 
+    long countByActualCheckOutIsNull();
+
+
     Optional<Stay> findByReservationId(Long reservationId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

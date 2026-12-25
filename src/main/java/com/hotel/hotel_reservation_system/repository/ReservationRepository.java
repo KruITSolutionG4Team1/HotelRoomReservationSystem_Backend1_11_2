@@ -22,6 +22,15 @@ import java.util.Optional;
 
 public interface ReservationRepository extends JpaRepository<Reservation, Long>, JpaSpecificationExecutor<Reservation> {
 
+    long countByStatus(com.hotel.hotel_reservation_system.enums.ReservationStatus status);
+
+    long countByCheckInDateAndStatusIn(java.time.LocalDate checkInDate,
+                                       java.util.Collection<com.hotel.hotel_reservation_system.enums.ReservationStatus> statuses);
+
+    long countByCheckOutDateAndStatusIn(java.time.LocalDate checkOutDate,
+                                        java.util.Collection<com.hotel.hotel_reservation_system.enums.ReservationStatus> statuses);
+
+
     boolean existsByBookingReference(String bookingReference);
 
     Optional<Reservation> findByBookingReference(String bookingReference);

@@ -13,6 +13,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ServiceRequestRepository extends JpaRepository<ServiceRequest, Long> {
+
+    long countByStatusIn(java.util.Collection<ServiceRequestStatus> statuses);
     @EntityGraph(attributePaths = {"reservation"})
     Optional<ServiceRequest> findByIdAndCustomerId(Long id, Long customerId);
 
