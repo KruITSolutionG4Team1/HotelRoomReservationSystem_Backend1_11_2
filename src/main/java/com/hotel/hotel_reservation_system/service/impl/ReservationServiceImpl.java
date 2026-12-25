@@ -49,6 +49,7 @@ import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AvailabilityService;
 import com.hotel.hotel_reservation_system.service.BookingPolicyService;
+import com.hotel.hotel_reservation_system.service.CleaningTaskService;
 import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
 import com.hotel.hotel_reservation_system.service.ReservationPricingService;
 import com.hotel.hotel_reservation_system.service.NotificationService;
@@ -118,6 +119,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final RoomStatusHistoryRepository roomStatusHistoryRepository;
     private final PaymentLedgerService paymentLedgerService;
     private final PasswordEncoder passwordEncoder;
+    private final CleaningTaskService cleaningTaskService;
 
     @Override
     public ReservationQuoteResponse quote(ReservationQuoteRequest request) {
@@ -494,6 +496,7 @@ public class ReservationServiceImpl implements ReservationService {
         room.setStatus(RoomStatus.DIRTY);
         saveRoomStatusHistory(room, RoomStatus.OCCUPIED, RoomStatus.DIRTY, actor,
                 "Guest checked out from reservation " + reservation.getBookingReference());
+        cleaningTaskService.ensureTaskForDirtyRoom(room, actor);
 
         stay.setActualCheckOut(LocalDateTime.now(ZoneOffset.UTC));
         stay.setCheckedOutBy(actor);

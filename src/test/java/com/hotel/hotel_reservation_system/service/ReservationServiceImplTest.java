@@ -118,6 +118,8 @@ class ReservationServiceImplTest {
     private PaymentLedgerService paymentLedgerService;
     @Mock
     private PasswordEncoder passwordEncoder;
+    @Mock
+    private CleaningTaskService cleaningTaskService;
 
     @InjectMocks
     private ReservationServiceImpl reservationService;
