@@ -147,6 +147,34 @@ class RoomServiceImplTest {
     }
 
     @Test
+    void staffCannotReleaseRoomFromMaintenance() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(principal(UserRole.STAFF, StaffDuty.HOUSEKEEPING));
+
+        Room room = room(RoomStatus.MAINTENANCE);
+        when(roomRepository.findById(1L)).thenReturn(Optional.of(room));
+
+        assertThrows(ForbiddenException.class,
+                () -> roomService.updateStatus(1L, RoomStatus.READY, null));
+        assertEquals(RoomStatus.MAINTENANCE, room.getStatus());
+        verify(roomStatusHistoryRepository, never()).save(any());
+    }
+
+    @Test
+    void adminCanReleaseRoomFromMaintenance() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(principal(UserRole.ADMIN, null));
+
+        Room room = room(RoomStatus.MAINTENANCE);
+        when(roomRepository.findById(1L)).thenReturn(Optional.of(room));
+        when(roomMapper.toRoomDetailResponse(room)).thenReturn(RoomDetailResponse.builder().build());
+        when(userRepository.getReferenceById(any())).thenReturn(new User());
+
+        roomService.updateStatus(1L, RoomStatus.READY, "Maintenance done");
+
+        assertEquals(RoomStatus.READY, room.getStatus());
+        verify(roomStatusHistoryRepository).save(any(RoomStatusHistory.class));
+    }
+
+    @Test
     void roomWithActiveStayCannotChangeStatusManually() {
         when(currentUserProvider.requirePrincipal()).thenReturn(principal(UserRole.ADMIN, null));
 

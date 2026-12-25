@@ -163,6 +163,10 @@ public class RoomServiceImpl implements RoomService {
         if (currentStatus == status) {
             throw new ConflictException("Room is already in status " + status);
         }
+        if (currentStatus == RoomStatus.MAINTENANCE && status != RoomStatus.MAINTENANCE
+                && principal.getRole() == UserRole.STAFF) {
+            throw new ForbiddenException("Only admins can release a room from maintenance");
+        }
         if (stayRepository.existsByRoomIdAndActualCheckOutIsNull(room.getId())) {
             throw new ConflictException(
                     "Room has an active stay; status changes are managed by check-in and check-out");
