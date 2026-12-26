@@ -100,7 +100,7 @@ class AuthServiceImplTest {
         assertFalse(saved.isEmailVerified());
         assertTrue(saved.isActive());
         verify(emailVerificationTokenRepository).save(any(EmailVerificationToken.class));
-        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/verify-email?token="));
+        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/auth/email-verification?token="));
         assertEquals(UserRole.CUSTOMER, response.getRole());
     }
 
@@ -149,7 +149,7 @@ class AuthServiceImplTest {
         assertFalse(existing.isEmailVerified());
         verify(emailVerificationTokenRepository).deleteByUser(existing);
         verify(emailVerificationTokenRepository).save(any(EmailVerificationToken.class));
-        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/verify-email?token="));
+        verify(emailService).sendVerificationEmail(eq("test@example.com"), anyString(), contains("/auth/email-verification?token="));
         assertEquals(UserRole.CUSTOMER, response.getRole());
     }
 

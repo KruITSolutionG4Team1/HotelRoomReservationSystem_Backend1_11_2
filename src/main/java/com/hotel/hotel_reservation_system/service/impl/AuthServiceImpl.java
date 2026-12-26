@@ -407,7 +407,7 @@ public class AuthServiceImpl implements AuthService {
         token.setUsed(false);
         emailVerificationTokenRepository.save(token);
 
-        String link = frontendBaseUrl + "/verify-email?token=" + rawToken;
+        String link = frontendBaseUrl + "/auth/email-verification?token=" + rawToken;
         emailService.sendVerificationEmail(user.getEmail(), user.getFullName(), link);
     }
 
@@ -435,7 +435,7 @@ public class AuthServiceImpl implements AuthService {
         token.setUsed(false);
         passwordResetTokenRepository.save(token);
 
-        String link = frontendBaseUrl + "/reset-password?token=" + rawToken;
+        String link = frontendBaseUrl + "/auth/reset-password?token=" + rawToken;
         emailService.sendPasswordResetEmail(user.getEmail(), user.getFullName(), link);
     }
 

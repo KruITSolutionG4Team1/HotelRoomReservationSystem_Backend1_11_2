@@ -91,7 +91,7 @@ public class EmailServiceImpl implements EmailService {
     @Override
     public void sendWelcomeEmail(String to, String fullName) {
         String name = normalizeName(fullName);
-        String loginUrl = frontendBaseUrl + "/login";
+        String loginUrl = frontendBaseUrl + "/auth/login";
         String html = templateEngine.render("welcome", Map.of(
                 "appName", APP_NAME,
                 "userName", name,
