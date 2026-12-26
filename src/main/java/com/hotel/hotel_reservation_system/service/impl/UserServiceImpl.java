@@ -89,7 +89,16 @@ public class UserServiceImpl implements UserService {
         user.setActive(true);
         user.setEmailVerified(true);
 
-        return userMapper.toResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        auditService.recordCurrent("STAFF_CREATED", "User", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "fullName", saved.getFullName(),
+                        "email", saved.getEmail(),
+                        "role", saved.getRole().name(),
+                        "active", true),
+                "Staff account created");
+        return userMapper.toResponse(saved);
     }
 
     @Override
@@ -140,25 +149,33 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserResponse updateStaff(Long userId, UpdateStaffRequest request) {
         User user = requireStaffAccount(userId);
+        java.util.Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Object> newValues = new java.util.LinkedHashMap<>();
         if (request.getFullName() != null) {
             String fullName = request.getFullName().trim();
             if (fullName.isEmpty()) {
                 throw new BadRequestException("Full name cannot be blank");
             }
+            oldValues.put("fullName", user.getFullName());
             user.setFullName(fullName);
+            newValues.put("fullName", fullName);
         }
         if (request.getPhone() != null) {
+            oldValues.put("phone", user.getPhone());
             user.setPhone(normalizePhone(request.getPhone()));
+            newValues.put("phone", user.getPhone());
         }
         if (request.getStaffDuty() != null) {
             if (user.getRole() != UserRole.STAFF) {
                 throw new BadRequestException("staffDuty can only be assigned to STAFF accounts");
             }
+            oldValues.put("staffDuty", user.getStaffDuty() != null ? user.getStaffDuty().name() : null);
             user.setStaffDuty(request.getStaffDuty());
+            newValues.put("staffDuty", request.getStaffDuty().name());
         }
         User saved = userRepository.save(user);
-        auditService.record(saved, "STAFF_UPDATED", "User", saved.getId(),
-                java.util.Map.of(), java.util.Map.of(), "Staff account updated by admin");
+        auditService.recordCurrent("STAFF_UPDATED", "User", saved.getId(),
+                oldValues, newValues, "Staff account updated by admin");
         return userMapper.toResponse(saved);
     }
 
@@ -184,7 +201,7 @@ public class UserServiceImpl implements UserService {
             user.setActive(true);
         }
         User saved = userRepository.save(user);
-        auditService.record(saved, active ? "STAFF_ACTIVATED" : "STAFF_DEACTIVATED", "User", saved.getId(),
+        auditService.recordCurrent(active ? "STAFF_ACTIVATED" : "STAFF_DEACTIVATED", "User", saved.getId(),
                 java.util.Map.of("active", !active), java.util.Map.of("active", active),
                 active ? "Staff account activated by admin" : "Staff account deactivated by admin");
         return userMapper.toResponse(saved);
@@ -200,7 +217,7 @@ public class UserServiceImpl implements UserService {
         ForgotPasswordRequest request = new ForgotPasswordRequest();
         request.setEmail(user.getEmail());
         authService.forgotPassword(request);
-        auditService.record(user, "STAFF_PASSWORD_RESET_REQUESTED", "User", user.getId(),
+        auditService.recordCurrent("STAFF_PASSWORD_RESET_REQUESTED", "User", user.getId(),
                 java.util.Map.of(), java.util.Map.of(), "Staff password reset email requested by admin");
     }
 
@@ -285,7 +302,7 @@ public class UserServiceImpl implements UserService {
         userRepository.save(user);
         refreshTokenRepository.revokeAllActiveByUser(user, LocalDateTime.now(ZoneOffset.UTC));
         fileStorageService.deleteByUrl(oldImage);
-        auditService.record(user, "ACCOUNT_DEACTIVATED", "User", user.getId(), java.util.Map.of("active", true), java.util.Map.of("active", false), "Customer self-deactivated account");
+        auditService.recordCurrent("ACCOUNT_DEACTIVATED", "User", user.getId(), java.util.Map.of("active", true), java.util.Map.of("active", false), "Customer self-deactivated account");
     }
 
     private User getCurrentUser() {

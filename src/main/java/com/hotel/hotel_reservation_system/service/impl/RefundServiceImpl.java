@@ -20,6 +20,7 @@ import com.hotel.hotel_reservation_system.repository.PaymentRepository;
 import com.hotel.hotel_reservation_system.repository.RefundRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationRepository;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import com.hotel.hotel_reservation_system.service.AuditService;
 import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.PaymentAccessService;
 import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
@@ -52,6 +53,7 @@ public class RefundServiceImpl implements RefundService {
     private final PaymentLedgerService ledger;
     private final PaymentProperties properties;
     private final NotificationService notificationService;
+    private final AuditService auditService;
     private final RefundMapper refundMapper;
 
     @Override
@@ -88,6 +90,14 @@ public class RefundServiceImpl implements RefundService {
         Refund refund = refundMapper.toEntity(request, payment, reservation, requester);
         refund.setRefundReference(generateRefundReference());
         Refund saved = refundRepository.saveAndFlush(refund);
+        auditService.record(requester, "REFUND_REQUESTED", "Refund", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "amount", saved.getAmount(),
+                        "currency", saved.getCurrency(),
+                        "status", saved.getRefundStatus().name(),
+                        "refundReference", saved.getRefundReference()),
+                "Refund requested for payment " + payment.getId());
         notifyCustomer(reservation, saved, "Refund request submitted");
         return refundMapper.toResponse(saved);
     }
@@ -177,6 +187,13 @@ public class RefundServiceImpl implements RefundService {
         paymentRepository.saveAndFlush(payment);
 
         Refund saved = refundRepository.saveAndFlush(refund);
+        auditService.record(reviewer, "REFUND_PROCESSED", "Refund", saved.getId(),
+                java.util.Map.of("status", RefundStatus.APPROVED.name()),
+                java.util.Map.of(
+                        "status", saved.getRefundStatus().name(),
+                        "amount", saved.getAmount(),
+                        "paymentStatus", paymentStatus.name()),
+                "Refund processed; payment " + payment.getId() + " is now " + paymentStatus);
         notifyCustomer(saved.getReservation(), saved, "Refund processed");
         return refundMapper.toResponse(saved);
     }
@@ -192,10 +209,17 @@ public class RefundServiceImpl implements RefundService {
         }
 
         User reviewer = access.requireUser(principal);
+        RefundStatus previousStatus = refund.getRefundStatus();
         refund.setRefundStatus(target);
         refund.setReviewedBy(reviewer);
         refund.setReviewedAt(LocalDateTime.now(ZoneOffset.UTC));
         Refund saved = refundRepository.saveAndFlush(refund);
+        auditService.record(reviewer,
+                target == RefundStatus.APPROVED ? "REFUND_APPROVED" : "REFUND_REJECTED",
+                "Refund", saved.getId(),
+                java.util.Map.of("status", previousStatus.name()),
+                java.util.Map.of("status", target.name()),
+                "Refund decision recorded");
         notifyCustomer(saved.getReservation(), saved, notificationTitle);
         return refundMapper.toResponse(saved);
     }

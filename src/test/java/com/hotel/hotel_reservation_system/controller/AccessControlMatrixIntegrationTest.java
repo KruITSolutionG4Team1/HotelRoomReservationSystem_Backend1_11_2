@@ -83,7 +83,7 @@ class AccessControlMatrixIntegrationTest {
                 truncate table notifications, reservation_status_history, room_status_history,
                                    stays, payments, reservations, cleaning_tasks, refresh_tokens,
                                    password_reset_tokens, email_outbox, service_requests,
-                                   rooms, room_types, users
+                                   rooms, room_types, users, audit_logs
                 restart identity cascade
                 """);
     }
@@ -158,6 +158,18 @@ class AccessControlMatrixIntegrationTest {
         expectDeniedPost("/api/v1/users/staff/999999/password-reset", frontDeskToken, null);
         expectDeniedPost("/api/v1/users/staff/999999/password-reset", customerToken, null);
         expectDeniedPost("/api/v1/users/staff/999999/password-reset", null, null);
+    }
+
+    @Test
+    void auditLogEndpointsRestrictedToSuperAdmin() throws Exception {
+        expectAllowedGet("/api/v1/audits", superAdminToken);
+        expectAuthorizedMissingGet("/api/v1/audits/999999", superAdminToken);
+        expectDeniedGet("/api/v1/audits", adminToken);
+        expectDeniedGet("/api/v1/audits", frontDeskToken);
+        expectDeniedGet("/api/v1/audits", housekeepingToken);
+        expectDeniedGet("/api/v1/audits", customerToken);
+        expectDeniedGet("/api/v1/audits", null);
+        expectDeniedGet("/api/v1/audits/999999", adminToken);
     }
 
     @Test

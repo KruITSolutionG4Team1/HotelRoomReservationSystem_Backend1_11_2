@@ -71,6 +71,8 @@ class PaymentServiceImplTest {
     private PaymentSimulationService simulationService;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.AuditService auditService;
     @Spy
     private PaymentMapper paymentMapper = new PaymentMapper();
     @Spy

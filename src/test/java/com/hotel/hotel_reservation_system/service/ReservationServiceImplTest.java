@@ -120,6 +120,8 @@ class ReservationServiceImplTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private CleaningTaskService cleaningTaskService;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.AuditService auditService;
 
     @InjectMocks
     private ReservationServiceImpl reservationService;

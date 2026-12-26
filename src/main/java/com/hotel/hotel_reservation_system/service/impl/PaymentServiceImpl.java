@@ -24,6 +24,7 @@ import com.hotel.hotel_reservation_system.model.User;
 import com.hotel.hotel_reservation_system.repository.PaymentRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationRepository;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import com.hotel.hotel_reservation_system.service.AuditService;
 import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.PaymentAccessService;
 import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
@@ -65,6 +66,7 @@ public class PaymentServiceImpl implements PaymentService {
     private final PaymentLedgerService ledger;
     private final PaymentSimulationService simulationService;
     private final NotificationService notificationService;
+    private final AuditService auditService;
     private final PaymentMapper paymentMapper;
     private final PaymentProperties properties;
 
@@ -100,6 +102,15 @@ public class PaymentServiceImpl implements PaymentService {
         Payment payment = paymentMapper.toEntity(request, reservation, recorder);
         markSuccessful(payment, recorder);
         Payment saved = paymentRepository.saveAndFlush(payment);
+        auditService.record(recorder, "PAYMENT_RECORDED", "Payment", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "amount", saved.getAmount(),
+                        "currency", saved.getCurrency(),
+                        "method", saved.getPaymentMethod().name(),
+                        "type", saved.getPaymentType().name(),
+                        "status", saved.getPaymentStatus().name()),
+                "Payment recorded for reservation " + reservation.getBookingReference());
         notifyCustomer(reservation, saved, "Payment received");
         return toResponse(saved);
     }
@@ -154,6 +165,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw new ConflictException("Payment reservation changed during settlement");
         }
         access.requireCanPay(reservation, principal);
+        User payer = access.requireUser(principal);
 
         if (payment.getPaymentMethod() != PaymentMethod.SIMULATED_ONLINE) {
             throw new BadRequestException("This payment is not a simulated online payment");
@@ -177,11 +189,23 @@ public class PaymentServiceImpl implements PaymentService {
         );
         if (!result.approved()) {
             payment.setPaymentStatus(PaymentStatus.FAILED);
-            return toResponse(paymentRepository.saveAndFlush(payment));
+            Payment failed = paymentRepository.saveAndFlush(payment);
+            auditService.record(payer, "PAYMENT_FAILED", "Payment", failed.getId(),
+                    java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                    java.util.Map.of("status", PaymentStatus.FAILED.name()),
+                    "Simulated payment declined");
+            return toResponse(failed);
         }
 
         markSuccessful(payment, null);
         Payment saved = paymentRepository.saveAndFlush(payment);
+        auditService.record(payer, "PAYMENT_SETTLED", "Payment", saved.getId(),
+                java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                java.util.Map.of(
+                        "status", saved.getPaymentStatus().name(),
+                        "amount", saved.getAmount(),
+                        "currency", saved.getCurrency()),
+                "Simulated payment settled");
         notifyCustomer(reservation, saved, "Simulated payment received");
         return toResponse(saved);
     }
@@ -202,11 +226,17 @@ public class PaymentServiceImpl implements PaymentService {
                     + payment.getPaymentStatus() + " -> " + target);
         }
 
+        PaymentStatus previousStatus = payment.getPaymentStatus();
         payment.setPaymentStatus(target);
         if (target == PaymentStatus.FAILED || target == PaymentStatus.CANCELED || target == PaymentStatus.REVERSED) {
             payment.setVerifiedBy(access.requireUser(principal));
         }
-        return toResponse(paymentRepository.saveAndFlush(payment));
+        Payment saved = paymentRepository.saveAndFlush(payment);
+        auditService.record(access.requireUser(principal), "PAYMENT_STATUS_CHANGED", "Payment", saved.getId(),
+                java.util.Map.of("status", previousStatus.name()),
+                java.util.Map.of("status", target.name()),
+                "Payment status changed by staff");
+        return toResponse(saved);
     }
 
     @Override

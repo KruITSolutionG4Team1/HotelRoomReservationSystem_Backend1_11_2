@@ -63,6 +63,8 @@ class RefundServiceImplTest {
     private PaymentLedgerService ledger;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.AuditService auditService;
     @Spy
     private PaymentProperties properties = new PaymentProperties();
     @Spy
