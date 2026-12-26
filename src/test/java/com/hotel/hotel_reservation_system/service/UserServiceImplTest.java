@@ -1,5 +1,6 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.user.CreateStaffRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateProfileRequest;
 import com.hotel.hotel_reservation_system.dto.response.user.MyProfileResponse;
 import com.hotel.hotel_reservation_system.enums.UserRole;
@@ -24,6 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.never;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.hotel.hotel_reservation_system.dto.request.user.DeactivateAccountRequest;
@@ -123,7 +125,11 @@ class UserServiceImplTest {
         verify(refreshTokenRepository).revokeAllActiveByUser(any(User.class), any());
         verify(fileStorageService).deleteByUrl("https://pub.example.com/profiles/7/old.png");
         verify(userRepository).save(user);
-        verify(auditService).record(any(User.class), any(String.class), any(String.class), any(Long.class), any(), any(), any());
+        verify(auditService).recordCurrent(
+                org.mockito.ArgumentMatchers.eq("ACCOUNT_DEACTIVATED"),
+                org.mockito.ArgumentMatchers.eq("User"),
+                org.mockito.ArgumentMatchers.eq(user.getId()),
+                any(), any(), any(String.class));
     }
 
     @Test
@@ -190,6 +196,29 @@ class UserServiceImplTest {
 
         assertThrows(ConflictException.class, () -> userService.deactivateMyAccount(req));
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void createStaffRecordsStaffCreatedAudit() {
+        CreateStaffRequest request = new CreateStaffRequest();
+        request.setFullName("New Admin");
+        request.setEmail("newadmin@test.local");
+        request.setPhone("012345678");
+        request.setPassword("Str0ng!Pass");
+        request.setRole(UserRole.ADMIN);
+
+        when(userRepository.existsByEmailIgnoreCase("newadmin@test.local")).thenReturn(false);
+        when(passwordEncoder.encode("Str0ng!Pass")).thenReturn("hashed");
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User savedUser = invocation.getArgument(0);
+            savedUser.setId(77L);
+            return savedUser;
+        });
+
+        userService.createStaff(request);
+
+        verify(auditService).recordCurrent(
+                eq("STAFF_CREATED"), eq("User"), eq(77L), any(), any(), any(String.class));
     }
 
     private User customer() {

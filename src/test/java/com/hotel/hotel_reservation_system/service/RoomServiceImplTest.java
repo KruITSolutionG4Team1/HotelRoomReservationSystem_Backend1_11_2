@@ -52,13 +52,15 @@ class RoomServiceImplTest {
     private UserRepository userRepository;
     @Mock
     private com.hotel.hotel_reservation_system.repository.StayRepository stayRepository;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.AuditService auditService;
 
     private RoomServiceImpl roomService;
 
     @BeforeEach
     void setUp() {
         roomService = new RoomServiceImpl(roomRepository, roomTypeRepository, roomStatusHistoryRepository,
-                roomMapper, currentUserProvider, userRepository, stayRepository);
+                roomMapper, currentUserProvider, userRepository, stayRepository, auditService);
     }
 
     @Test

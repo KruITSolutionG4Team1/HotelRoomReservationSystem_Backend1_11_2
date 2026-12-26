@@ -1,7 +1,9 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
+import com.hotel.hotel_reservation_system.dto.request.user.CreateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.CreateStaffRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.DeactivateAccountRequest;
+import com.hotel.hotel_reservation_system.dto.request.user.UpdateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateProfileRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffActiveRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffRequest;
@@ -89,7 +91,16 @@ public class UserServiceImpl implements UserService {
         user.setActive(true);
         user.setEmailVerified(true);
 
-        return userMapper.toResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        auditService.recordCurrent("STAFF_CREATED", "User", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "fullName", saved.getFullName(),
+                        "email", saved.getEmail(),
+                        "role", saved.getRole().name(),
+                        "active", true),
+                "Staff account created");
+        return userMapper.toResponse(saved);
     }
 
     @Override
@@ -140,25 +151,33 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserResponse updateStaff(Long userId, UpdateStaffRequest request) {
         User user = requireStaffAccount(userId);
+        java.util.Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Object> newValues = new java.util.LinkedHashMap<>();
         if (request.getFullName() != null) {
             String fullName = request.getFullName().trim();
             if (fullName.isEmpty()) {
                 throw new BadRequestException("Full name cannot be blank");
             }
+            oldValues.put("fullName", user.getFullName());
             user.setFullName(fullName);
+            newValues.put("fullName", fullName);
         }
         if (request.getPhone() != null) {
+            oldValues.put("phone", user.getPhone());
             user.setPhone(normalizePhone(request.getPhone()));
+            newValues.put("phone", user.getPhone());
         }
         if (request.getStaffDuty() != null) {
             if (user.getRole() != UserRole.STAFF) {
                 throw new BadRequestException("staffDuty can only be assigned to STAFF accounts");
             }
+            oldValues.put("staffDuty", user.getStaffDuty() != null ? user.getStaffDuty().name() : null);
             user.setStaffDuty(request.getStaffDuty());
+            newValues.put("staffDuty", request.getStaffDuty().name());
         }
         User saved = userRepository.save(user);
-        auditService.record(saved, "STAFF_UPDATED", "User", saved.getId(),
-                java.util.Map.of(), java.util.Map.of(), "Staff account updated by admin");
+        auditService.recordCurrent("STAFF_UPDATED", "User", saved.getId(),
+                oldValues, newValues, "Staff account updated by admin");
         return userMapper.toResponse(saved);
     }
 
@@ -167,6 +186,121 @@ public class UserServiceImpl implements UserService {
     public UserResponse updateStaffActive(Long userId, UpdateStaffActiveRequest request) {
         User user = requireStaffAccount(userId);
         boolean active = Boolean.TRUE.equals(request.getActive());
+        applyActiveToggle(user, active);
+        User saved = userRepository.save(user);
+        auditService.recordCurrent(active ? "STAFF_ACTIVATED" : "STAFF_DEACTIVATED", "User", saved.getId(),
+                java.util.Map.of("active", !active), java.util.Map.of("active", active),
+                active ? "Staff account activated by admin" : "Staff account deactivated by admin");
+        return userMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public void requestStaffPasswordReset(Long userId) {
+        User user = requireStaffAccount(userId);
+        if (!user.isActive()) {
+            throw new ConflictException("Account is inactive");
+        }
+        ForgotPasswordRequest request = new ForgotPasswordRequest();
+        request.setEmail(user.getEmail());
+        authService.forgotPassword(request);
+        auditService.recordCurrent("STAFF_PASSWORD_RESET_REQUESTED", "User", user.getId(),
+                java.util.Map.of(), java.util.Map.of(), "Staff password reset email requested by admin");
+    }
+
+    @Override
+    @Transactional
+    public UserResponse createHotelAdmin(CreateHotelAdminRequest request) {
+        String email = request.getEmail().trim().toLowerCase();
+        if (userRepository.existsByEmailIgnoreCase(email)) {
+            throw new ConflictException("Email is already registered");
+        }
+        User user = new User();
+        user.setFullName(request.getFullName().trim());
+        user.setEmail(email);
+        user.setPhone(normalizePhone(request.getPhone()));
+        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        user.setRole(UserRole.ADMIN);
+        user.setStaffDuty(null);
+        user.setActive(true);
+        user.setEmailVerified(true);
+        User saved = userRepository.save(user);
+        auditService.recordCurrent("HOTEL_ADMIN_CREATED", "User", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "fullName", saved.getFullName(),
+                        "email", saved.getEmail(),
+                        "role", "ADMIN",
+                        "active", true),
+                "Hotel admin account created by super admin");
+        return userMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<UserResponse> getHotelAdmins(Boolean active, Pageable pageable) {
+        Specification<User> spec = (root, query, cb) -> {
+            java.util.List<Predicate> predicates = new java.util.ArrayList<>();
+            predicates.add(cb.equal(root.get("role"), UserRole.ADMIN));
+            if (active != null) {
+                predicates.add(cb.equal(root.get("active"), active));
+            }
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+        Pageable sorted = pageable.getSort().isSorted()
+                ? pageable
+                : PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(),
+                        Sort.by(Sort.Direction.ASC, "fullName"));
+        Page<User> page = userRepository.findAll(spec, sorted);
+        return PageResponse.from(page, userMapper::toResponse);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public UserResponse getHotelAdminById(Long userId) {
+        return userMapper.toResponse(requireHotelAdminAccount(userId));
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateHotelAdmin(Long userId, UpdateHotelAdminRequest request) {
+        User user = requireHotelAdminAccount(userId);
+        java.util.Map<String, Object> oldValues = new java.util.LinkedHashMap<>();
+        java.util.Map<String, Object> newValues = new java.util.LinkedHashMap<>();
+        if (request.getFullName() != null) {
+            String fullName = request.getFullName().trim();
+            if (fullName.isEmpty()) {
+                throw new BadRequestException("Full name cannot be blank");
+            }
+            oldValues.put("fullName", user.getFullName());
+            user.setFullName(fullName);
+            newValues.put("fullName", fullName);
+        }
+        if (request.getPhone() != null) {
+            oldValues.put("phone", user.getPhone());
+            user.setPhone(normalizePhone(request.getPhone()));
+            newValues.put("phone", user.getPhone());
+        }
+        User saved = userRepository.save(user);
+        auditService.recordCurrent("HOTEL_ADMIN_UPDATED", "User", saved.getId(),
+                oldValues, newValues, "Hotel admin account updated by super admin");
+        return userMapper.toResponse(saved);
+    }
+
+    @Override
+    @Transactional
+    public UserResponse updateHotelAdminActive(Long userId, UpdateStaffActiveRequest request) {
+        User user = requireHotelAdminAccount(userId);
+        boolean active = Boolean.TRUE.equals(request.getActive());
+        applyActiveToggle(user, active);
+        User saved = userRepository.save(user);
+        auditService.recordCurrent(active ? "HOTEL_ADMIN_ACTIVATED" : "HOTEL_ADMIN_DEACTIVATED", "User", saved.getId(),
+                java.util.Map.of("active", !active), java.util.Map.of("active", active),
+                active ? "Hotel admin account activated by super admin" : "Hotel admin account deactivated by super admin");
+        return userMapper.toResponse(saved);
+    }
+
+    private void applyActiveToggle(User user, boolean active) {
         if (!active) {
             Long currentId = currentUserProvider.requirePrincipal().getId();
             if (currentId.equals(user.getId())) {
@@ -183,25 +317,15 @@ public class UserServiceImpl implements UserService {
         } else {
             user.setActive(true);
         }
-        User saved = userRepository.save(user);
-        auditService.record(saved, active ? "STAFF_ACTIVATED" : "STAFF_DEACTIVATED", "User", saved.getId(),
-                java.util.Map.of("active", !active), java.util.Map.of("active", active),
-                active ? "Staff account activated by admin" : "Staff account deactivated by admin");
-        return userMapper.toResponse(saved);
     }
 
-    @Override
-    @Transactional
-    public void requestStaffPasswordReset(Long userId) {
-        User user = requireStaffAccount(userId);
-        if (!user.isActive()) {
-            throw new ConflictException("Account is inactive");
+    private User requireHotelAdminAccount(Long userId) {
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Hotel admin account not found"));
+        if (user.getRole() != UserRole.ADMIN) {
+            throw new ResourceNotFoundException("Hotel admin account not found");
         }
-        ForgotPasswordRequest request = new ForgotPasswordRequest();
-        request.setEmail(user.getEmail());
-        authService.forgotPassword(request);
-        auditService.record(user, "STAFF_PASSWORD_RESET_REQUESTED", "User", user.getId(),
-                java.util.Map.of(), java.util.Map.of(), "Staff password reset email requested by admin");
+        return user;
     }
 
     private User requireStaffAccount(Long userId) {
@@ -285,7 +409,7 @@ public class UserServiceImpl implements UserService {
         userRepository.save(user);
         refreshTokenRepository.revokeAllActiveByUser(user, LocalDateTime.now(ZoneOffset.UTC));
         fileStorageService.deleteByUrl(oldImage);
-        auditService.record(user, "ACCOUNT_DEACTIVATED", "User", user.getId(), java.util.Map.of("active", true), java.util.Map.of("active", false), "Customer self-deactivated account");
+        auditService.recordCurrent("ACCOUNT_DEACTIVATED", "User", user.getId(), java.util.Map.of("active", true), java.util.Map.of("active", false), "Customer self-deactivated account");
     }
 
     private User getCurrentUser() {

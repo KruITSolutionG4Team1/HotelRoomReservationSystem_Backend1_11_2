@@ -1,6 +1,8 @@
 package com.hotel.hotel_reservation_system.controller;
 
+import com.hotel.hotel_reservation_system.dto.request.user.CreateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.CreateStaffRequest;
+import com.hotel.hotel_reservation_system.dto.request.user.UpdateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffActiveRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffRequest;
 import com.hotel.hotel_reservation_system.dto.response.common.ApiResponse;
@@ -13,6 +15,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.data.domain.Pageable;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -80,5 +84,51 @@ public class UserController {
     public ApiResponse<Void> requestStaffPasswordReset(@PathVariable Long userId) {
         userService.requestStaffPasswordReset(userId);
         return ApiResponse.success("Password reset email sent", null);
+    }
+
+    @Operation(summary = "List hotel admin accounts", description = "Requires SUPER_ADMIN.")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @GetMapping("/hotel-admins")
+    public ApiResponse<PageResponse<UserResponse>> getHotelAdmins(
+            @RequestParam(required = false) Boolean active,
+            Pageable pageable
+    ) {
+        return ApiResponse.success(userService.getHotelAdmins(active, pageable));
+    }
+
+    @Operation(summary = "Create a hotel admin account",
+            description = "Requires SUPER_ADMIN. The role is always ADMIN; arbitrary roles cannot be requested.")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PostMapping("/hotel-admins")
+    public ResponseEntity<ApiResponse<UserResponse>> createHotelAdmin(@Valid @RequestBody CreateHotelAdminRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success("Hotel admin account created", userService.createHotelAdmin(request)));
+    }
+
+    @Operation(summary = "Get a hotel admin account and its status", description = "Requires SUPER_ADMIN.")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @GetMapping("/hotel-admins/{userId}")
+    public ApiResponse<UserResponse> getHotelAdminById(@PathVariable Long userId) {
+        return ApiResponse.success(userService.getHotelAdminById(userId));
+    }
+
+    @Operation(summary = "Update hotel admin information", description = "Requires SUPER_ADMIN.")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PatchMapping("/hotel-admins/{userId}")
+    public ApiResponse<UserResponse> updateHotelAdmin(
+            @PathVariable Long userId,
+            @Valid @RequestBody UpdateHotelAdminRequest request
+    ) {
+        return ApiResponse.success("Hotel admin account updated", userService.updateHotelAdmin(userId, request));
+    }
+
+    @Operation(summary = "Activate or deactivate a hotel admin account", description = "Requires SUPER_ADMIN.")
+    @PreAuthorize("hasRole('SUPER_ADMIN')")
+    @PatchMapping("/hotel-admins/{userId}/active")
+    public ApiResponse<UserResponse> updateHotelAdminActive(
+            @PathVariable Long userId,
+            @Valid @RequestBody UpdateStaffActiveRequest request
+    ) {
+        return ApiResponse.success("Hotel admin account updated", userService.updateHotelAdminActive(userId, request));
     }
 }

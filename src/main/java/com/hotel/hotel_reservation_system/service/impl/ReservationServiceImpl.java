@@ -47,6 +47,7 @@ import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import com.hotel.hotel_reservation_system.service.AuditService;
 import com.hotel.hotel_reservation_system.service.AvailabilityService;
 import com.hotel.hotel_reservation_system.service.BookingPolicyService;
 import com.hotel.hotel_reservation_system.service.CleaningTaskService;
@@ -120,6 +121,7 @@ public class ReservationServiceImpl implements ReservationService {
     private final PaymentLedgerService paymentLedgerService;
     private final PasswordEncoder passwordEncoder;
     private final CleaningTaskService cleaningTaskService;
+    private final AuditService auditService;
 
     @Override
     public ReservationQuoteResponse quote(ReservationQuoteRequest request) {
@@ -697,6 +699,14 @@ public class ReservationServiceImpl implements ReservationService {
             reservation.setPendingExpiresAt(null);
         }
         saveStatusHistory(reservation, previousStatus, newStatus, changedBy, reason);
+        auditService.record(
+                changedBy,
+                "RESERVATION_STATUS_CHANGED",
+                "Reservation",
+                reservation.getId(),
+                Map.of("status", previousStatus.name()),
+                Map.of("status", newStatus.name()),
+                "Reservation status changed" + (reason != null && !reason.isBlank() ? ": " + reason : ""));
     }
 
     private void saveStatusHistory(
