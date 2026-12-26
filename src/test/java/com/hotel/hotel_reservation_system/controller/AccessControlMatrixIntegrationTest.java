@@ -27,6 +27,7 @@ import java.util.UUID;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -173,6 +174,71 @@ class AccessControlMatrixIntegrationTest {
     }
 
     @Test
+    void hotelAdminEndpointsRestrictedToSuperAdmin() throws Exception {
+        expectAllowedGet("/api/v1/users/hotel-admins", superAdminToken);
+        expectAuthorizedMissingGet("/api/v1/users/hotel-admins/999999", superAdminToken);
+        expectDeniedGet("/api/v1/users/hotel-admins", adminToken);
+        expectDeniedGet("/api/v1/users/hotel-admins", frontDeskToken);
+        expectDeniedGet("/api/v1/users/hotel-admins", housekeepingToken);
+        expectDeniedGet("/api/v1/users/hotel-admins", customerToken);
+        expectDeniedGet("/api/v1/users/hotel-admins", null);
+        expectDeniedGet("/api/v1/users/hotel-admins/999999", adminToken);
+        expectDeniedGet("/api/v1/users/hotel-admins/999999", frontDeskToken);
+
+        String body = "{\"fullName\":\"Matrix Admin\",\"email\":\"matrix-admin@example.com\","
+                + "\"phone\":\"012345678\",\"password\":\"Str0ng!Pass\"}";
+        expectDeniedPost("/api/v1/users/hotel-admins", adminToken, body);
+        expectDeniedPost("/api/v1/users/hotel-admins", frontDeskToken, body);
+        expectDeniedPost("/api/v1/users/hotel-admins", customerToken, body);
+        expectDeniedPost("/api/v1/users/hotel-admins", null, body);
+
+        mockMvc.perform(post("/api/v1/users/hotel-admins")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(superAdminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated());
+
+        expectAllowedPatch("/api/v1/users/hotel-admins/999999/active", superAdminToken, "{\"active\":false}");
+        expectDeniedPatch("/api/v1/users/hotel-admins/999999/active", adminToken, "{\"active\":false}");
+        expectDeniedPatch("/api/v1/users/hotel-admins/999999/active", frontDeskToken, "{\"active\":false}");
+        expectDeniedPatch("/api/v1/users/hotel-admins/999999/active", null, "{\"active\":false}");
+    }
+
+    @Test
+    void systemSettingsEndpointsRestrictedToSuperAdmin() throws Exception {
+        expectAllowedGet("/api/v1/system-settings", superAdminToken);
+        expectDeniedGet("/api/v1/system-settings", adminToken);
+        expectDeniedGet("/api/v1/system-settings", frontDeskToken);
+        expectDeniedGet("/api/v1/system-settings", housekeepingToken);
+        expectDeniedGet("/api/v1/system-settings", customerToken);
+        expectDeniedGet("/api/v1/system-settings", null);
+
+        String body = "{\"settingValue\":{\"a\":1}}";
+        mockMvc.perform(put("/api/v1/system-settings/no_such_key")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(superAdminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(put("/api/v1/system-settings/no_such_key")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(adminToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/system-settings/no_such_key")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(frontDeskToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/v1/system-settings/no_such_key")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void dashboardEndpointsRestrictedToAdmins() throws Exception {
         for (String path : new String[]{
                 "/api/v1/dashboard/summary",
@@ -213,7 +279,21 @@ class AccessControlMatrixIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/users/staff/{userId}/password-reset']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/dashboard/summary']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/dashboard/reservations']").exists())
-                .andExpect(jsonPath("$.paths['/api/v1/staff/service-requests']").exists());
+                .andExpect(jsonPath("$.paths['/api/v1/staff/service-requests']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/audits']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/audits/{auditId}']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/revenue']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/payments']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/refunds']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/reservations']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/inventory']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/occupancy']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/reports/staff']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/users/hotel-admins']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/users/hotel-admins/{userId}']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/users/hotel-admins/{userId}/active']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/system-settings']").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/system-settings/{settingKey}']").exists());
     }
 
     private void expectAllowedGet(String path, String token) throws Exception {

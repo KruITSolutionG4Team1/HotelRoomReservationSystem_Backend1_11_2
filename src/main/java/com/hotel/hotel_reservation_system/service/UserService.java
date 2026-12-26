@@ -1,7 +1,9 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.user.CreateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.CreateStaffRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.DeactivateAccountRequest;
+import com.hotel.hotel_reservation_system.dto.request.user.UpdateHotelAdminRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateProfileRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffActiveRequest;
 import com.hotel.hotel_reservation_system.dto.request.user.UpdateStaffRequest;
@@ -32,6 +34,16 @@ public interface UserService {
     UserResponse updateStaffActive(Long userId, UpdateStaffActiveRequest request);
 
     void requestStaffPasswordReset(Long userId);
+
+    UserResponse createHotelAdmin(CreateHotelAdminRequest request);
+
+    PageResponse<UserResponse> getHotelAdmins(Boolean active, org.springframework.data.domain.Pageable pageable);
+
+    UserResponse getHotelAdminById(Long userId);
+
+    UserResponse updateHotelAdmin(Long userId, UpdateHotelAdminRequest request);
+
+    UserResponse updateHotelAdminActive(Long userId, UpdateStaffActiveRequest request);
 
     MyProfileResponse getMyProfile();
 
