@@ -169,7 +169,7 @@ Security notes:
 | Facilities | 5 | [Facilities](#facilities) |
 | Reservations (Admin) | 16 | [Reservations (Admin)](#reservations-admin) |
 | Customer Reservations | 5 | [Customer Reservations](#customer-reservations) |
-| Payments | 10 | [Payments](#payments) |
+| Payments | 12 | [Payments](#payments) |
 | Receipts | 2 | [Receipts](#receipts) |
 | Refunds | 6 | [Refunds](#refunds) |
 | Front Desk | 1 | [Front Desk](#front-desk) |
@@ -1069,7 +1069,7 @@ Preview reservation modification
 
 ## Payments
 
-10 endpoint(s).
+12 endpoint(s).
 
 #### `GET /api/v1/payments` — **Any authenticated user**
 
@@ -1099,6 +1099,34 @@ Record a cash or bank transfer payment
 | paymentType | enum | yes | one of: `DEPOSIT`, `BALANCE` |
 | transactionReference | string | no |  |
 | idempotencyKey | string | yes | Client-generated UUID used to prevent duplicate payment records. |
+
+**Response `200`**: `data` is [`PaymentResponse`](#paymentresponse)
+
+
+#### `POST /api/v1/payments/nlbank/initiate` — **Any authenticated user**
+
+Initiate an NL Bank sandbox payment (hosted checkout URL)
+
+**Request body — `CreatePaymentIntentRequest`**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| bookingReference | string | yes |  |
+| amount | number | yes |  |
+| paymentType | enum | yes | one of: `DEPOSIT`, `BALANCE` |
+| paymentMethod | enum | no | NL Bank flows only: BANK_TRANSFER or KHQR. Ignored by the simulated flow.; one of: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`, `KHQR` |
+| idempotencyKey | string | yes | Client-generated UUID used to prevent duplicate payment intents. |
+
+**Response `200`**: `data` is [`NLBankCheckoutResponse`](#nlbankcheckoutresponse)
+
+
+#### `POST /api/v1/payments/nlbank/{paymentId}/verify` — **Any authenticated user**
+
+Verify an NL Bank payment with the bank; marks paid only on a verified succeeded status
+
+| Param | In | Type | Required | Notes |
+| --- | --- | --- | --- | --- |
+| paymentId | path | int | yes |  |
 
 **Response `200`**: `data` is [`PaymentResponse`](#paymentresponse)
 
@@ -1136,6 +1164,7 @@ Initiate a simulated online payment intent
 | bookingReference | string | yes |  |
 | amount | number | yes |  |
 | paymentType | enum | yes | one of: `DEPOSIT`, `BALANCE` |
+| paymentMethod | enum | no | NL Bank flows only: BANK_TRANSFER or KHQR. Ignored by the simulated flow.; one of: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`, `KHQR` |
 | idempotencyKey | string | yes | Client-generated UUID used to prevent duplicate payment intents. |
 
 **Response `200`**: `data` is [`PaymentIntentResponse`](#paymentintentresponse)
@@ -2344,6 +2373,7 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | bookingReference | string | yes |  |
 | amount | number | yes |  |
 | paymentType | enum | yes | one of: `DEPOSIT`, `BALANCE` |
+| paymentMethod | enum | no | NL Bank flows only: BANK_TRANSFER or KHQR. Ignored by the simulated flow.; one of: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`, `KHQR` |
 | idempotencyKey | string | yes | Client-generated UUID used to prevent duplicate payment intents. |
 
 ### `CreatePaymentRequest`
@@ -2627,6 +2657,21 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | currency | string | no |  |
 | createdAt | date-time | no |  |
 
+### `NLBankCheckoutResponse`
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| paymentId | int | no |  |
+| bookingReference | string | no |  |
+| intentId | string | no | NL Bank payment intent id, saved with the order |
+| checkoutUrl | string | no | Hosted checkout URL — expires 15 minutes after creation |
+| amount | number | no |  |
+| currency | string | no |  |
+| paymentMethod | enum | no | CASH, BANK_TRANSFER and SIMULATED_ONLINE are active. KHQR payments are processed through the NL Bank workflow.; one of: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`, `KHQR` |
+| paymentStatus | enum | no | Payment status. SUCCESSFUL is the internal PAID state.; one of: `PENDING`, `SUCCESSFUL`, `FAILED`, `CANCELED`, `REVERSED`, `REFUNDED`, `PARTIALLY_REFUNDED` |
+| expiresAt | string | no | UTC expiry of the checkout session as reported by NL Bank |
+| message | string | no |  |
+
 ### `NotificationResponse`
 
 | Field | Type | Required | Notes |
@@ -2829,6 +2874,7 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | receiptPrefix | string | no |  |
 | refundReferencePrefix | string | no |  |
 | simulationReferencePrefix | string | no |  |
+| nlbankEnabled | boolean | no |  |
 
 ### `PaymentIntentResponse`
 
