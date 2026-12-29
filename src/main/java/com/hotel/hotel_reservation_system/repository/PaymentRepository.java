@@ -13,6 +13,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -26,6 +27,9 @@ public interface PaymentRepository extends JpaRepository<Payment, Long>, JpaSpec
     Optional<Payment> findTopByReservationIdAndPaymentStatusOrderByCreatedAtDesc(Long reservationId, PaymentStatus paymentStatus);
 
     Optional<Payment> findByIdempotencyKey(String idempotencyKey);
+
+    List<Payment> findByPaymentStatusAndNlbankCheckoutUrlNotNullAndCreatedAtAfter(
+            PaymentStatus paymentStatus, LocalDateTime createdAtAfter);
 
     Optional<Payment> findByReceiptNumber(String receiptNumber);
 

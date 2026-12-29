@@ -282,6 +282,22 @@ public class PaymentServiceImpl implements PaymentService {
         Payment payment = findPayment(paymentId);
         Reservation reservation = findReservationForUpdate(payment.getReservation().getBookingReference());
         access.requireCanPay(reservation, principal);
+        User actor = access.requireUser(principal);
+        return reconcileNLBank(paymentId, reservation, actor, actor);
+    }
+
+    @Override
+    @Transactional
+    public PaymentResponse reconcileNLBankPayment(Long paymentId) {
+        requireNLBankEnabled();
+
+        Payment payment = findPayment(paymentId);
+        Reservation reservation = findReservationForUpdate(payment.getReservation().getBookingReference());
+        return reconcileNLBank(paymentId, reservation, payment.getRecordedBy(), null);
+    }
+
+    private PaymentResponse reconcileNLBank(Long paymentId, Reservation reservation,
+                                            User auditActor, User verifier) {
         Payment locked = findPaymentForUpdate(paymentId);
         if (!Objects.equals(locked.getReservation().getId(), reservation.getId())) {
             throw new ConflictException("Payment reservation changed during verification");
@@ -312,29 +328,34 @@ public class PaymentServiceImpl implements PaymentService {
         NLBankClient.NLBankIntent intent = nlBankClient.getIntent(intentId);
         verifyIntentMatches(intent, locked);
 
+        User auditUser = auditActor != null ? auditActor : locked.getRecordedBy();
         String status = intent.status() == null ? "" : intent.status();
         switch (status) {
             case "succeeded" -> {
-                markSuccessful(locked, null);
+                markSuccessful(locked, verifier);
                 Payment saved = paymentRepository.saveAndFlush(locked);
-                auditService.record(access.requireUser(principal), "PAYMENT_SETTLED", "Payment", saved.getId(),
-                        java.util.Map.of("status", PaymentStatus.PENDING.name()),
-                        java.util.Map.of(
-                                "status", saved.getPaymentStatus().name(),
-                                "amount", saved.getAmount(),
-                                "currency", saved.getCurrency()),
-                        "NL Bank payment verified");
+                if (auditUser != null) {
+                    auditService.record(auditUser, "PAYMENT_SETTLED", "Payment", saved.getId(),
+                            java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                            java.util.Map.of(
+                                    "status", saved.getPaymentStatus().name(),
+                                    "amount", saved.getAmount(),
+                                    "currency", saved.getCurrency()),
+                            "NL Bank payment verified");
+                }
                 notifyCustomer(reservation, saved, "NL Bank payment received");
                 return toResponse(saved);
             }
             case "failed", "expired", "canceled" -> {
                 locked.setPaymentStatus(PaymentStatus.FAILED);
-                locked.setVerifiedBy(access.requireUser(principal));
+                locked.setVerifiedBy(verifier);
                 Payment saved = paymentRepository.saveAndFlush(locked);
-                auditService.record(access.requireUser(principal), "PAYMENT_FAILED", "Payment", saved.getId(),
-                        java.util.Map.of("status", PaymentStatus.PENDING.name()),
-                        java.util.Map.of("status", PaymentStatus.FAILED.name()),
-                        "NL Bank payment " + status);
+                if (auditUser != null) {
+                    auditService.record(auditUser, "PAYMENT_FAILED", "Payment", saved.getId(),
+                            java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                            java.util.Map.of("status", PaymentStatus.FAILED.name()),
+                            "NL Bank payment " + status);
+                }
                 return toResponse(saved);
             }
             case "requires_payment" -> {

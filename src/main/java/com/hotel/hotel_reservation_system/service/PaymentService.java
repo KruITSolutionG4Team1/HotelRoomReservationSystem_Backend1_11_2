@@ -25,6 +25,12 @@ public interface PaymentService {
 
     PaymentResponse verifyNLBankPayment(Long paymentId);
 
+    /**
+     * System-level NL Bank reconciliation used by the auto-verify poller:
+     * no caller principal is required, so it must only be invoked by trusted code.
+     */
+    PaymentResponse reconcileNLBankPayment(Long paymentId);
+
     PaymentResponse updateStatus(Long paymentId, UpdatePaymentStatusRequest request);
 
     PaymentResponse getById(Long paymentId);

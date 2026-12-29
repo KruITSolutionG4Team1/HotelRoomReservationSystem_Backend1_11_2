@@ -37,6 +37,12 @@ public class NLBankProperties {
     @NotNull
     private long readTimeoutMs = 15000;
 
+    @NotNull
+    private long pollIntervalMs = 5000;
+
+    @NotNull
+    private long pollMaxAgeMs = 1200000;
+
     public boolean isConfigured() {
         return merchantId != null && !merchantId.isBlank()
                 && apiKey != null && !apiKey.isBlank();
