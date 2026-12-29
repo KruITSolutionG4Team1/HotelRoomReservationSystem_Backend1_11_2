@@ -131,7 +131,7 @@ public class NLBankClient {
     }
 
     public record CreateRequest(
-            long amountMinor,
+            @JsonProperty("amount_minor") long amountMinor,
             String currency,
             @JsonProperty("external_order_id") String externalOrderId,
             String description) {

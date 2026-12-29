@@ -15,6 +15,7 @@ import java.net.ConnectException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
@@ -51,6 +52,10 @@ class NLBankClientTest {
         server.expect(requestTo(CREATE_URL))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("Idempotency-Key", "order-key-1"))
+                .andExpect(content().json("""
+                        {"amount_minor":10000,"currency":"USD","external_order_id":"order-key-1",
+                         "description":"Reservation RS-1"}
+                        """))
                 .andRespond(withSuccess("""
                         {"id":"%s","merchant_id":"merchant-1","external_order_id":"order-key-1",
                          "amount_minor":10000,"currency":"USD","status":"requires_payment",
