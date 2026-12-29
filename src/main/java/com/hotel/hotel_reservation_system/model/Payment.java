@@ -99,6 +99,10 @@ public class Payment extends AuditableEntity {
     @Column(name = "idempotency_key", length = 100)
     private String idempotencyKey;
 
+    // NL BANK SANDBOX (hosted checkout URL for the payment intent)
+    @Column(name = "nlbank_checkout_url", length = 500)
+    private String nlbankCheckoutUrl;
+
     // STAFF RELATIONSHIPS
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "recorded_by")

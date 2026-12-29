@@ -1,5 +1,6 @@
 package com.hotel.hotel_reservation_system.dto.request.payment;
 
+import com.hotel.hotel_reservation_system.enums.PaymentMethod;
 import com.hotel.hotel_reservation_system.enums.PaymentType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
@@ -31,6 +32,10 @@ public class CreatePaymentIntentRequest {
 
     @NotNull(message = "Payment type is required")
     private PaymentType paymentType;
+
+    @Schema(description = "NL Bank flows only: BANK_TRANSFER or KHQR. Ignored by the simulated flow.",
+            example = "KHQR")
+    private PaymentMethod paymentMethod;
 
     @NotBlank(message = "Idempotency key is required")
     @Pattern(regexp = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",

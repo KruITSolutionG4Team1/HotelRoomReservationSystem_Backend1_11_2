@@ -5,6 +5,7 @@ import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentReque
 import com.hotel.hotel_reservation_system.dto.request.payment.SettlementRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.UpdatePaymentStatusRequest;
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.NLBankCheckoutResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentIntentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
@@ -19,6 +20,10 @@ public interface PaymentService {
     PaymentIntentResponse initiateSimulatedPayment(CreatePaymentIntentRequest request);
 
     PaymentResponse settleSimulatedPayment(Long paymentId, SettlementRequest request);
+
+    NLBankCheckoutResponse initiateNLBankPayment(CreatePaymentIntentRequest request);
+
+    PaymentResponse verifyNLBankPayment(Long paymentId);
 
     PaymentResponse updateStatus(Long paymentId, UpdatePaymentStatusRequest request);
 

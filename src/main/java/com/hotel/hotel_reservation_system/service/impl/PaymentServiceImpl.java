@@ -1,11 +1,13 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
+import com.hotel.hotel_reservation_system.config.NLBankProperties;
 import com.hotel.hotel_reservation_system.config.PaymentProperties;
 import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentIntentRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.SettlementRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.UpdatePaymentStatusRequest;
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.NLBankCheckoutResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentIntentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
@@ -25,6 +27,7 @@ import com.hotel.hotel_reservation_system.repository.PaymentRepository;
 import com.hotel.hotel_reservation_system.repository.ReservationRepository;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
 import com.hotel.hotel_reservation_system.service.AuditService;
+import com.hotel.hotel_reservation_system.service.NLBankClient;
 import com.hotel.hotel_reservation_system.service.NotificationService;
 import com.hotel.hotel_reservation_system.service.PaymentAccessService;
 import com.hotel.hotel_reservation_system.service.PaymentLedgerService;
@@ -69,6 +72,8 @@ public class PaymentServiceImpl implements PaymentService {
     private final AuditService auditService;
     private final PaymentMapper paymentMapper;
     private final PaymentProperties properties;
+    private final NLBankClient nlBankClient;
+    private final NLBankProperties nlBankProperties;
 
     @Override
     @Transactional
@@ -212,6 +217,244 @@ public class PaymentServiceImpl implements PaymentService {
 
     @Override
     @Transactional
+    public NLBankCheckoutResponse initiateNLBankPayment(CreatePaymentIntentRequest request) {
+        requireNLBankEnabled();
+
+        CustomUserDetails principal = access.requirePrincipal();
+        Reservation reservation = findReservationForUpdate(request.getBookingReference());
+        access.requireCanPay(reservation, principal);
+        validateReservationForPayment(reservation);
+
+        BigDecimal amount = normalize(request.getAmount());
+        validateAmount(reservation, amount);
+        String currency = validateNLBankCurrency(reservation);
+        PaymentMethod method = validateNLBankMethod(request.getPaymentMethod());
+
+        String idempotencyKey = trimToNull(request.getIdempotencyKey());
+        if (idempotencyKey == null) {
+            throw new BadRequestException("Idempotency key is required for NL Bank payments");
+        }
+        Payment existing = paymentRepository.findByIdempotencyKey(idempotencyKey).orElse(null);
+        if (existing != null) {
+            validateSameIntent(existing, reservation, amount, method, request.getPaymentType());
+            if (existing.getPaymentStatus() != PaymentStatus.PENDING) {
+                throw new ConflictException("Idempotency key was already used for a settled payment");
+            }
+            if (trimToNull(existing.getTransactionReference()) == null) {
+                throw new ConflictException("NL Bank payment intent is still being created; retry with the same key");
+            }
+            return toCheckoutResponse(existing, null);
+        }
+
+        User payer = access.requireUser(principal);
+        Payment payment = paymentMapper.toNLBankEntity(request, reservation, payer, method);
+        payment = paymentRepository.saveAndFlush(payment);
+
+        long amountMinor = toMinorUnits(payment.getAmount(), currency);
+        NLBankClient.NLBankIntent intent = nlBankClient.createIntent(
+                amountMinor,
+                currency,
+                NLBankClient.externalOrderIdFor(idempotencyKey),
+                "Reservation " + reservation.getBookingReference(),
+                idempotencyKey
+        );
+        validateCreateResponse(intent, amountMinor, currency, idempotencyKey);
+
+        payment.setTransactionReference(intent.id());
+        payment.setNlbankCheckoutUrl(intent.checkoutUrl());
+        Payment saved = paymentRepository.saveAndFlush(payment);
+        auditService.record(payer, "NL_BANK_INTENT_CREATED", "Payment", saved.getId(),
+                java.util.Map.of(),
+                java.util.Map.of(
+                        "amountMinor", amountMinor,
+                        "currency", currency,
+                        "intentId", intent.id()),
+                "NL Bank payment intent created for reservation " + reservation.getBookingReference());
+        return toCheckoutResponse(saved, intent);
+    }
+
+    @Override
+    @Transactional
+    public PaymentResponse verifyNLBankPayment(Long paymentId) {
+        requireNLBankEnabled();
+
+        CustomUserDetails principal = access.requirePrincipal();
+        Payment payment = findPayment(paymentId);
+        Reservation reservation = findReservationForUpdate(payment.getReservation().getBookingReference());
+        access.requireCanPay(reservation, principal);
+        Payment locked = findPaymentForUpdate(paymentId);
+        if (!Objects.equals(locked.getReservation().getId(), reservation.getId())) {
+            throw new ConflictException("Payment reservation changed during verification");
+        }
+
+        if (locked.getPaymentMethod() != PaymentMethod.BANK_TRANSFER
+                && locked.getPaymentMethod() != PaymentMethod.KHQR) {
+            throw new BadRequestException("This payment is not an NL Bank payment");
+        }
+        if (trimToNull(locked.getNlbankCheckoutUrl()) == null) {
+            throw new BadRequestException("This payment was not created through the NL Bank workflow");
+        }
+        if (locked.getPaymentStatus() == PaymentStatus.SUCCESSFUL) {
+            return toResponse(locked);
+        }
+        if (locked.getPaymentStatus() != PaymentStatus.PENDING) {
+            throw new ConflictException("NL Bank payment is no longer awaiting verification");
+        }
+        String intentId = trimToNull(locked.getTransactionReference());
+        if (intentId == null) {
+            throw new ConflictException("NL Bank payment intent was not created");
+        }
+        validateReservationForPayment(reservation);
+        if (locked.getAmount().compareTo(ledger.getBalance(reservation).getOutstandingBalance()) > 0) {
+            throw new ConflictException("Outstanding balance changed; create a new NL Bank payment intent");
+        }
+
+        NLBankClient.NLBankIntent intent = nlBankClient.getIntent(intentId);
+        verifyIntentMatches(intent, locked);
+
+        String status = intent.status() == null ? "" : intent.status();
+        switch (status) {
+            case "succeeded" -> {
+                markSuccessful(locked, null);
+                Payment saved = paymentRepository.saveAndFlush(locked);
+                auditService.record(access.requireUser(principal), "PAYMENT_SETTLED", "Payment", saved.getId(),
+                        java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                        java.util.Map.of(
+                                "status", saved.getPaymentStatus().name(),
+                                "amount", saved.getAmount(),
+                                "currency", saved.getCurrency()),
+                        "NL Bank payment verified");
+                notifyCustomer(reservation, saved, "NL Bank payment received");
+                return toResponse(saved);
+            }
+            case "failed", "expired", "canceled" -> {
+                locked.setPaymentStatus(PaymentStatus.FAILED);
+                locked.setVerifiedBy(access.requireUser(principal));
+                Payment saved = paymentRepository.saveAndFlush(locked);
+                auditService.record(access.requireUser(principal), "PAYMENT_FAILED", "Payment", saved.getId(),
+                        java.util.Map.of("status", PaymentStatus.PENDING.name()),
+                        java.util.Map.of("status", PaymentStatus.FAILED.name()),
+                        "NL Bank payment " + status);
+                return toResponse(saved);
+            }
+            case "requires_payment" -> {
+                return toResponse(locked);
+            }
+            default -> throw new BadRequestException("NL Bank returned an unknown payment status: " + status);
+        }
+    }
+
+    private void requireNLBankEnabled() {
+        if (!nlBankProperties.isEnabled()) {
+            throw new BadRequestException("NL Bank payments are disabled");
+        }
+        if (!nlBankProperties.isConfigured()) {
+            throw new BadRequestException("NL Bank payments are not configured (missing merchant id or API key)");
+        }
+    }
+
+    private String validateNLBankCurrency(Reservation reservation) {
+        String currency = trimToNull(reservation.getCurrency());
+        if (currency == null || (!"USD".equalsIgnoreCase(currency) && !"KHR".equalsIgnoreCase(currency))) {
+            throw new BadRequestException("NL Bank payments support USD or KHR only");
+        }
+        currency = currency.toUpperCase(Locale.ROOT);
+        String configured = trimToNull(nlBankProperties.getCurrency());
+        if (configured != null && !configured.equalsIgnoreCase(currency)) {
+            throw new BadRequestException("Reservation currency " + currency
+                    + " does not match the configured NL Bank currency " + configured.toUpperCase(Locale.ROOT));
+        }
+        return currency;
+    }
+
+    private PaymentMethod validateNLBankMethod(PaymentMethod method) {
+        if (method != PaymentMethod.BANK_TRANSFER && method != PaymentMethod.KHQR) {
+            throw new BadRequestException("NL Bank payments require payment method BANK_TRANSFER or KHQR");
+        }
+        return method;
+    }
+
+    private long toMinorUnits(BigDecimal amount, String currency) {
+        BigDecimal minor = "KHR".equalsIgnoreCase(currency)
+                ? amount.setScale(0, RoundingMode.HALF_UP)
+                : amount.movePointRight(2).setScale(0, RoundingMode.HALF_UP);
+        try {
+            return minor.longValueExact();
+        } catch (ArithmeticException exception) {
+            throw new BadRequestException("Payment amount is too large for NL Bank");
+        }
+    }
+
+    /**
+     * Critical rule from the NL Bank guide: validate every identifying field of the
+     * create response before showing the checkout to a customer.
+     */
+    private void validateCreateResponse(NLBankClient.NLBankIntent intent, long expectedMinor,
+                                        String currency, String expectedOrderId) {
+        if (intent == null || trimToNull(intent.id()) == null) {
+            throw new BadRequestException("NL Bank response is missing a payment id");
+        }
+        if (!Objects.equals(trimToNull(nlBankProperties.getMerchantId()), trimToNull(intent.merchantId()))) {
+            throw new BadRequestException("NL Bank merchant id mismatch");
+        }
+        if (!Objects.equals(expectedOrderId, intent.externalOrderId())) {
+            throw new BadRequestException("NL Bank order reference mismatch");
+        }
+        if (intent.amountMinor() == null || intent.amountMinor() != expectedMinor) {
+            throw new BadRequestException("NL Bank amount mismatch");
+        }
+        if (!currency.equalsIgnoreCase(intent.currency())) {
+            throw new BadRequestException("NL Bank currency mismatch");
+        }
+        String checkoutUrl = trimToNull(intent.checkoutUrl());
+        String origin = trimToNull(nlBankProperties.getCheckoutOrigin());
+        if (checkoutUrl == null || origin == null || !checkoutUrl.startsWith(origin)) {
+            throw new BadRequestException("NL Bank checkout url origin mismatch");
+        }
+    }
+
+    /**
+     * Critical rule from the NL Bank guide: mark paid only when every stored field
+     * matches the bank response AND status is succeeded. Never trust the browser.
+     */
+    private void verifyIntentMatches(NLBankClient.NLBankIntent intent, Payment payment) {
+        if (intent == null || trimToNull(intent.id()) == null
+                || !Objects.equals(intent.id(), trimToNull(payment.getTransactionReference()))) {
+            throw new BadRequestException("NL Bank verification failed: payment id mismatch");
+        }
+        if (!Objects.equals(trimToNull(nlBankProperties.getMerchantId()), trimToNull(intent.merchantId()))) {
+            throw new BadRequestException("NL Bank verification failed: merchant id mismatch");
+        }
+        if (!Objects.equals(trimToNull(payment.getIdempotencyKey()), trimToNull(intent.externalOrderId()))) {
+            throw new BadRequestException("NL Bank verification failed: order reference mismatch");
+        }
+        long expectedMinor = toMinorUnits(payment.getAmount(), payment.getCurrency());
+        if (intent.amountMinor() == null || intent.amountMinor() != expectedMinor) {
+            throw new BadRequestException("NL Bank verification failed: amount mismatch");
+        }
+        if (payment.getCurrency() == null || !payment.getCurrency().equalsIgnoreCase(intent.currency())) {
+            throw new BadRequestException("NL Bank verification failed: currency mismatch");
+        }
+    }
+
+    private NLBankCheckoutResponse toCheckoutResponse(Payment payment, NLBankClient.NLBankIntent intent) {
+        return NLBankCheckoutResponse.builder()
+                .paymentId(payment.getId())
+                .bookingReference(payment.getReservation().getBookingReference())
+                .intentId(payment.getTransactionReference())
+                .checkoutUrl(payment.getNlbankCheckoutUrl())
+                .amount(payment.getAmount())
+                .currency(payment.getCurrency())
+                .paymentMethod(payment.getPaymentMethod())
+                .paymentStatus(payment.getPaymentStatus())
+                .expiresAt(intent == null ? null : intent.expiresAt())
+                .message("Show this checkout URL to the customer. Only a backend verification with status "
+                        + "'succeeded' marks the payment as received.")
+                .build();
+    }
+
+    @Override
+    @Transactional
     public PaymentResponse updateStatus(Long paymentId, UpdatePaymentStatusRequest request) {
         CustomUserDetails principal = access.requirePrincipal();
         access.requireOperationalStaff(principal);
@@ -310,7 +553,7 @@ public class PaymentServiceImpl implements PaymentService {
             throw new BadRequestException("Use the simulated payment workflow for SIMULATED_ONLINE");
         }
         if (method == PaymentMethod.KHQR) {
-            throw new BadRequestException("KHQR is reserved for future integration");
+            throw new BadRequestException("Use the NL Bank payment workflow for KHQR");
         }
         if (method == PaymentMethod.BANK_TRANSFER && !StringUtils.hasText(transactionReference)) {
             throw new BadRequestException("Bank transfer requires a transaction reference");

@@ -18,4 +18,5 @@ public class PaymentConfigStatusResponse {
     private String receiptPrefix;
     private String refundReferencePrefix;
     private String simulationReferencePrefix;
+    private boolean nlbankEnabled;
 }
