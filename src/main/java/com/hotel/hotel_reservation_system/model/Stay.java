@@ -70,6 +70,13 @@ public class Stay extends AuditableEntity {
     @JoinColumn(name = "checked_out_by")
     private User checkedOutBy;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assigned_by")
+    private User assignedBy;
+
+    @Column(name = "assigned_at")
+    private LocalDateTime assignedAt;
+
     // ==========================================
     // ADDITIONAL INFORMATION
     // ==========================================

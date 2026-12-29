@@ -22,10 +22,12 @@ import com.hotel.hotel_reservation_system.model.RoomType;
 import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomStatusHistoryRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.repository.RoomInventoryProjection;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
 import com.hotel.hotel_reservation_system.security.CustomUserDetails;
+import com.hotel.hotel_reservation_system.service.AuditService;
 import com.hotel.hotel_reservation_system.service.RoomService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -52,7 +54,7 @@ public class RoomServiceImpl implements RoomService {
     static {
         ALLOWED_TRANSITIONS.put(RoomStatus.READY, EnumSet.of(RoomStatus.OCCUPIED, RoomStatus.DIRTY, RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.OCCUPIED, EnumSet.of(RoomStatus.DIRTY, RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
-        ALLOWED_TRANSITIONS.put(RoomStatus.DIRTY, EnumSet.of(RoomStatus.CLEANING, RoomStatus.MAINTENANCE, RoomStatus.READY));
+        ALLOWED_TRANSITIONS.put(RoomStatus.DIRTY, EnumSet.of(RoomStatus.CLEANING, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.CLEANING, EnumSet.of(RoomStatus.READY, RoomStatus.DIRTY, RoomStatus.MAINTENANCE));
         ALLOWED_TRANSITIONS.put(RoomStatus.MAINTENANCE, EnumSet.of(RoomStatus.READY, RoomStatus.DIRTY, RoomStatus.CLEANING));
     }
@@ -72,6 +74,8 @@ public class RoomServiceImpl implements RoomService {
     private final RoomMapper roomMapper;
     private final CurrentUserProvider currentUserProvider;
     private final UserRepository userRepository;
+    private final StayRepository stayRepository;
+    private final AuditService auditService;
 
     @Override
     @Transactional
@@ -88,7 +92,12 @@ public class RoomServiceImpl implements RoomService {
 
         Room room = roomMapper.toEntity(request, roomType);
         room.setRoomNumber(roomNumber);
-        return roomMapper.toRoomDetailResponse(roomRepository.save(room));
+        Room saved = roomRepository.save(room);
+        auditService.recordCurrent("ROOM_CREATED", "Room", saved.getId(),
+                Map.of(),
+                Map.of("roomNumber", saved.getRoomNumber(), "status", String.valueOf(saved.getStatus())),
+                "Room created");
+        return roomMapper.toRoomDetailResponse(saved);
     }
 
     @Override
@@ -106,12 +115,17 @@ public class RoomServiceImpl implements RoomService {
     @Transactional
     public RoomDetailResponse update(Long id, UpdateRoomRequest request) {
         Room room = getEntity(id);
+        String previousRoomNumber = room.getRoomNumber();
         String roomNumber = request.getRoomNumber().trim();
         if (roomRepository.existsByRoomNumberIgnoreCaseAndIdNot(roomNumber, id)) {
             throw new ConflictException("Room number already exists");
         }
         roomMapper.updateEntity(room, request);
         room.setRoomNumber(roomNumber);
+        auditService.recordCurrent("ROOM_UPDATED", "Room", room.getId(),
+                Map.of("roomNumber", previousRoomNumber),
+                Map.of("roomNumber", room.getRoomNumber()),
+                "Room updated");
         return roomMapper.toRoomDetailResponse(room);
     }
 
@@ -123,7 +137,16 @@ public class RoomServiceImpl implements RoomService {
         if (!roomType.isActive()) {
             throw new BadRequestException("Room type is not active");
         }
+        RoomType previousRoomType = room.getRoomType();
         room.setRoomType(roomType);
+        Map<String, Object> oldValues = new java.util.HashMap<>();
+        if (previousRoomType != null) {
+            oldValues.put("roomTypeId", previousRoomType.getId());
+        }
+        auditService.recordCurrent("ROOM_TYPE_ASSIGNED", "Room", room.getId(),
+                oldValues,
+                Map.of("roomTypeId", roomType.getId()),
+                "Room type assigned");
         return roomMapper.toRoomDetailResponse(room);
     }
 
@@ -134,7 +157,12 @@ public class RoomServiceImpl implements RoomService {
         if (!active && room.getStatus() == RoomStatus.OCCUPIED) {
             throw new ConflictException("Cannot deactivate an occupied room");
         }
+        boolean previousActive = room.isActive();
         room.setActive(active);
+        auditService.recordCurrent(active ? "ROOM_ACTIVATED" : "ROOM_DEACTIVATED", "Room", room.getId(),
+                Map.of("active", previousActive),
+                Map.of("active", active),
+                active ? "Room activated" : "Room deactivated");
         return roomMapper.toRoomDetailResponse(room);
     }
 
@@ -161,6 +189,14 @@ public class RoomServiceImpl implements RoomService {
         if (currentStatus == status) {
             throw new ConflictException("Room is already in status " + status);
         }
+        if (currentStatus == RoomStatus.MAINTENANCE && status != RoomStatus.MAINTENANCE
+                && principal.getRole() == UserRole.STAFF) {
+            throw new ForbiddenException("Only admins can release a room from maintenance");
+        }
+        if (stayRepository.existsInHouseGuest(room.getId())) {
+            throw new ConflictException(
+                    "Room has an active stay; status changes are managed by check-in and check-out");
+        }
 
         Set<RoomStatus> allowed = ALLOWED_TRANSITIONS.getOrDefault(currentStatus, Set.of());
         if (!allowed.contains(status)) {
@@ -180,6 +216,11 @@ public class RoomServiceImpl implements RoomService {
         history.setReason(StringUtils.hasText(reason) ? reason.trim() : null);
         history.setChangedBy(userRepository.getReferenceById(principal.getId()));
         roomStatusHistoryRepository.save(history);
+
+        auditService.recordCurrent("ROOM_STATUS_CHANGED", "Room", room.getId(),
+                Map.of("status", currentStatus.name()),
+                Map.of("status", status.name()),
+                "Room status changed" + (StringUtils.hasText(reason) ? ": " + reason.trim() : ""));
 
         return roomMapper.toRoomDetailResponse(room);
     }

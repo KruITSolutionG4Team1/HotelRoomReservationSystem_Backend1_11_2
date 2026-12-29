@@ -1,7 +1,9 @@
 package com.hotel.hotel_reservation_system.service;
 
+import com.hotel.hotel_reservation_system.dto.request.reservation.AssignRoomRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.CreateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.request.reservation.ReservationGuestRequest;
+import com.hotel.hotel_reservation_system.dto.request.reservation.UpdateReservationRequest;
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationResponse;
 import com.hotel.hotel_reservation_system.enums.ReservationSource;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
@@ -9,6 +11,7 @@ import com.hotel.hotel_reservation_system.enums.RoomStatus;
 import com.hotel.hotel_reservation_system.enums.RoomTypeCategory;
 import com.hotel.hotel_reservation_system.enums.StaffDuty;
 import com.hotel.hotel_reservation_system.enums.UserRole;
+import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
 import com.hotel.hotel_reservation_system.model.Reservation;
 import com.hotel.hotel_reservation_system.model.Room;
@@ -75,6 +78,8 @@ class ReservationRulesIntegrationTest {
 
     @Autowired
     private ReservationService reservationService;
+    @Autowired
+    private CustomerReservationService customerReservationService;
     @Autowired
     private AvailabilityService availabilityService;
     @Autowired
@@ -241,6 +246,44 @@ class ReservationRulesIntegrationTest {
     }
 
     @Test
+    void checkInIgnoresNonOverlappingFutureAssignment() {
+        User customer = customer();
+        User frontDesk = staff(StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType(2);
+        Room room = room(roomType, RoomStatus.READY);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+        Reservation future = saveReservation(
+                customer,
+                roomType,
+                today.plusMonths(2),
+                today.plusMonths(2).plusDays(2),
+                ReservationStatus.CONFIRMED,
+                null
+        );
+        AssignRoomRequest assign = new AssignRoomRequest();
+        assign.setRoomId(room.getId());
+        authenticate(frontDesk);
+        reservationService.assignRoom(future.getBookingReference(), assign);
+
+        Reservation arriving = saveReservation(
+                customer,
+                roomType,
+                today,
+                today.plusDays(1),
+                ReservationStatus.PENDING,
+                LocalDateTime.now(ZoneOffset.UTC).plusMinutes(15)
+        );
+        reservationService.confirm(arriving.getBookingReference());
+
+        var checkedIn = reservationService.checkIn(arriving.getBookingReference());
+
+        assertThat(checkedIn.getStatus()).isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(roomRepository.findById(room.getId()).orElseThrow().getStatus())
+                .isEqualTo(RoomStatus.OCCUPIED);
+    }
+
+    @Test
     void customerCanCancelOwnReservation() {
         User customer = customer();
         RoomType roomType = roomType(2);
@@ -258,6 +301,126 @@ class ReservationRulesIntegrationTest {
 
         assertThat(canceled.getStatus()).isEqualTo(ReservationStatus.CANCELED);
         assertThat(canceled.getTimeline()).last().extracting("status").isEqualTo(ReservationStatus.CANCELED);
+    }
+
+    @Test
+    void modificationRechecksAvailabilityAndRejectsOverlappingDates() {
+        User customer = customer();
+        User other = customer();
+        RoomType roomType = roomType(2);
+        room(roomType, RoomStatus.READY);
+        LocalDate base = LocalDate.now(ZoneOffset.UTC).plusDays(40);
+
+        saveReservation(other, roomType, base, base.plusDays(3), ReservationStatus.CONFIRMED, null);
+        Reservation target = saveReservation(
+                customer,
+                roomType,
+                base.plusDays(10),
+                base.plusDays(12),
+                ReservationStatus.CONFIRMED,
+                null
+        );
+
+        authenticate(customer);
+        UpdateReservationRequest request = new UpdateReservationRequest();
+        request.setCheckInDate(base);
+        request.setCheckOutDate(base.plusDays(3));
+        request.setAdults(1);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+
+        assertThatThrownBy(() -> customerReservationService.modifyReservation(target.getBookingReference(), request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Not enough rooms available");
+
+        assertThat(reservationRepository.findByBookingReference(target.getBookingReference()).orElseThrow().getCheckInDate())
+                .isEqualTo(base.plusDays(10));
+    }
+
+    @Test
+    void invalidLifecycleTransitionsAreRejectedAndStatusIsPreserved() {
+        User customer = customer();
+        User frontDesk = staff(StaffDuty.FRONT_DESK);
+        RoomType roomType = roomType(2);
+
+        Reservation checkedIn = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(20),
+                LocalDate.now(ZoneOffset.UTC).plusDays(22),
+                ReservationStatus.CHECKED_IN,
+                null
+        );
+        Reservation canceled = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(25),
+                LocalDate.now(ZoneOffset.UTC).plusDays(27),
+                ReservationStatus.CANCELED,
+                null
+        );
+        Reservation checkedOut = saveReservation(
+                customer,
+                roomType,
+                LocalDate.now(ZoneOffset.UTC).plusDays(30),
+                LocalDate.now(ZoneOffset.UTC).plusDays(32),
+                ReservationStatus.CHECKED_OUT,
+                null
+        );
+
+        authenticate(frontDesk);
+        assertThatThrownBy(() -> reservationService.cancel(checkedIn.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("cannot be canceled");
+        assertThatThrownBy(() -> reservationService.checkIn(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only confirmed");
+        assertThatThrownBy(() -> reservationService.checkIn(checkedOut.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only confirmed");
+        assertThatThrownBy(() -> reservationService.checkOut(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> reservationService.confirm(canceled.getBookingReference()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("Only pending");
+
+        assertThat(reservationRepository.findByBookingReference(checkedIn.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CHECKED_IN);
+        assertThat(reservationRepository.findByBookingReference(canceled.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CANCELED);
+        assertThat(reservationRepository.findByBookingReference(checkedOut.getBookingReference()).orElseThrow().getStatus())
+                .isEqualTo(ReservationStatus.CHECKED_OUT);
+    }
+
+    @Test
+    void failedModificationRollsBackInMemoryChanges() {
+        User customer = customer();
+        RoomType roomType = roomType(2);
+        room(roomType, RoomStatus.READY);
+        LocalDate checkIn = LocalDate.now(ZoneOffset.UTC).plusDays(40);
+        Reservation reservation = saveReservation(customer, roomType, checkIn, checkIn.plusDays(2),
+                ReservationStatus.CONFIRMED, null);
+
+        authenticate(customer);
+        UpdateReservationRequest request = new UpdateReservationRequest();
+        request.setCheckInDate(checkIn.plusDays(5));
+        request.setCheckOutDate(checkIn.plusDays(8));
+        request.setAdults(1);
+        request.setChildren(0);
+        request.setRoomQuantity(1);
+        ReservationGuestRequest invalidGuest = new ReservationGuestRequest();
+        invalidGuest.setFullName("Partial Update");
+        invalidGuest.setEmail("partial@example.com");
+        request.setGuest(invalidGuest);
+
+        assertThatThrownBy(() -> customerReservationService.modifyReservation(reservation.getBookingReference(), request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("phone");
+
+        Reservation reloaded = reservationRepository.findByBookingReference(reservation.getBookingReference()).orElseThrow();
+        assertThat(reloaded.getCheckInDate()).isEqualTo(checkIn);
+        assertThat(reloaded.getCheckOutDate()).isEqualTo(checkIn.plusDays(2));
+        assertThat(reloaded.getRoomQuantity()).isEqualTo(1);
     }
 
     @Test

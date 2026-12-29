@@ -6,8 +6,10 @@ import jakarta.persistence.LockModeType;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -18,7 +20,16 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface ReservationRepository extends JpaRepository<Reservation, Long> {
+public interface ReservationRepository extends JpaRepository<Reservation, Long>, JpaSpecificationExecutor<Reservation> {
+
+    long countByStatus(com.hotel.hotel_reservation_system.enums.ReservationStatus status);
+
+    long countByCheckInDateAndStatusIn(java.time.LocalDate checkInDate,
+                                       java.util.Collection<com.hotel.hotel_reservation_system.enums.ReservationStatus> statuses);
+
+    long countByCheckOutDateAndStatusIn(java.time.LocalDate checkOutDate,
+                                        java.util.Collection<com.hotel.hotel_reservation_system.enums.ReservationStatus> statuses);
+
 
     boolean existsByBookingReference(String bookingReference);
 
@@ -87,6 +98,15 @@ public interface ReservationRepository extends JpaRepository<Reservation, Long> 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select r from Reservation r where r.bookingReference = :bookingReference and r.customer.id = :customerId")
     Optional<Reservation> findByBookingReferenceAndCustomerIdForUpdate(@Param("bookingReference") String bookingReference, @Param("customerId") Long customerId);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusAndCheckInDateOrderByCreatedAtAsc(ReservationStatus status, LocalDate checkInDate, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusAndCheckOutDateOrderByCreatedAtAsc(ReservationStatus status, LocalDate checkOutDate, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"roomType", "customer"})
+    Page<Reservation> findByStatusOrderByUpdatedAtDesc(ReservationStatus status, Pageable pageable);
     @Query("""
         select coalesce(sum(r.roomQuantity), 0L)
         from Reservation r
@@ -108,5 +128,8 @@ Long sumBlockingRoomQuantityExcludingReservation(
         @Param("checkOutDate") LocalDate checkOutDate,
         @Param("now") LocalDateTime now
 );
+@Override
+@EntityGraph(attributePaths = {"roomType","customer"})
+Page<Reservation> findAll(Specification<Reservation> spec, Pageable pageable);
 
 }

@@ -6,6 +6,7 @@ import com.hotel.hotel_reservation_system.dto.request.payment.SettlementRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.UpdatePaymentStatusRequest;
 import com.hotel.hotel_reservation_system.dto.response.common.ApiResponse;
 import com.hotel.hotel_reservation_system.dto.response.common.PageResponse;
+import com.hotel.hotel_reservation_system.dto.response.payment.NLBankCheckoutResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentIntentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.ReceiptResponse;
@@ -73,6 +74,24 @@ public class PaymentController {
             @Valid @RequestBody SettlementRequest request
     ) {
         return ApiResponse.success("Simulated payment settled", paymentService.settleSimulatedPayment(paymentId, request));
+    }
+
+    @Operation(summary = "Initiate an NL Bank sandbox payment (hosted checkout URL)")
+    @PostMapping("/nlbank/initiate")
+    public ResponseEntity<ApiResponse<NLBankCheckoutResponse>> initiateNLBank(
+            @Valid @RequestBody CreatePaymentIntentRequest request
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success(
+                        "NL Bank checkout created",
+                        paymentService.initiateNLBankPayment(request)
+                ));
+    }
+
+    @Operation(summary = "Verify an NL Bank payment with the bank; marks paid only on a verified succeeded status")
+    @PostMapping("/nlbank/{paymentId}/verify")
+    public ApiResponse<PaymentResponse> verifyNLBank(@PathVariable Long paymentId) {
+        return ApiResponse.success("NL Bank payment verified", paymentService.verifyNLBankPayment(paymentId));
     }
 
     @Operation(summary = "Update a payment through an authorized status workflow")

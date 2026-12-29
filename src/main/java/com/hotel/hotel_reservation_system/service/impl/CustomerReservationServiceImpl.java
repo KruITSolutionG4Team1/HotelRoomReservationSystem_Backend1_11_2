@@ -12,6 +12,8 @@ import com.hotel.hotel_reservation_system.dto.response.reservation.PriceBreakdow
 import com.hotel.hotel_reservation_system.dto.response.reservation.ReservationGuestResponse;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.PaymentStatus;
+import com.hotel.hotel_reservation_system.enums.ReservationLifecycle;
+import com.hotel.hotel_reservation_system.repository.StayRepository;
 import com.hotel.hotel_reservation_system.enums.ReservationStatus;
 import com.hotel.hotel_reservation_system.exception.BadRequestException;
 import com.hotel.hotel_reservation_system.exception.ConflictException;
@@ -33,6 +35,7 @@ import com.hotel.hotel_reservation_system.repository.RoomRepository;
 import com.hotel.hotel_reservation_system.repository.RoomTypeRepository;
 import com.hotel.hotel_reservation_system.repository.UserRepository;
 import com.hotel.hotel_reservation_system.security.CurrentUserProvider;
+import com.hotel.hotel_reservation_system.service.AvailabilityService;
 import com.hotel.hotel_reservation_system.service.BookingPolicyService;
 import com.hotel.hotel_reservation_system.service.CustomerReservationService;
 import com.hotel.hotel_reservation_system.service.NotificationService;
@@ -70,6 +73,8 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
     private final ReservationCancellationPolicy cancellationPolicy;
     private final NotificationService notificationService;
     private final ReservationMapper reservationMapper;
+    private final AvailabilityService availabilityService;
+    private final StayRepository stayRepository;
 
     @Override
     public PageResponse<MyReservationSummaryResponse> getMyReservations(ReservationStatus status, Pageable pageable) {
@@ -135,6 +140,7 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
         applyGuestUpdate(reservation, request.getGuest());
 
         Reservation saved = reservationRepository.save(reservation);
+        releaseStayIfAssignmentInvalid(saved, targetRoomType, request.getRoomQuantity());
         saveStatusHistory(saved, saved.getStatus(), saved.getStatus(), getCurrentUser(customerId),
                 normalizeReason(request.getReason(), "Reservation modified by customer"));
         notifyCustomer(customerId, NotificationType.RESERVATION, "Reservation modified",
@@ -164,11 +170,13 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
         }
 
         ReservationStatus fromStatus = reservation.getStatus();
+        ReservationLifecycle.assertTransition(fromStatus, ReservationStatus.CANCELED);
         String reason = normalizeReason(request == null ? null : request.getReason(), "Canceled by customer");
         reservation.setStatus(ReservationStatus.CANCELED);
         reservation.setCanceledBy(getCurrentUser(customerId));
         reservation.setCancellationReason(reason);
         Reservation saved = reservationRepository.save(reservation);
+        releaseStayIfNotCheckedIn(saved);
         saveStatusHistory(saved, fromStatus, ReservationStatus.CANCELED, getCurrentUser(customerId), reason);
         notifyCustomer(customerId, NotificationType.RESERVATION, "Reservation canceled",
                 "Reservation " + saved.getBookingReference() + " was canceled.", "RESERVATION", saved.getId());
@@ -234,19 +242,12 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
     }
 
     private void validateAvailabilityForModification(Reservation reservation, RoomType roomType, UpdateReservationRequest request) {
-        long eligibleRooms = roomRepository.countEligibleRooms(
+        long availableRooms = availabilityService.getAvailability(
                 roomType.getId(),
-                BookingPolicyService.blockingRoomStatuses(request.getCheckInDate())
-        );
-        Long blocked = reservationRepository.sumBlockingRoomQuantityExcludingReservation(
-                roomType.getId(),
-                reservation.getId(),
-                BookingPolicyService.blockingReservationStatuses(),
                 request.getCheckInDate(),
                 request.getCheckOutDate(),
-                LocalDateTime.now(ZoneOffset.UTC)
-        );
-        long availableRooms = Math.max(0L, eligibleRooms - (blocked == null ? 0L : blocked));
+                reservation.getId()
+        ).getAvailableRooms();
         if (availableRooms < request.getRoomQuantity()) {
             throw new ConflictException("Not enough rooms available for the selected dates");
         }
@@ -290,6 +291,21 @@ public class CustomerReservationServiceImpl implements CustomerReservationServic
                 .map(link -> reservationMapper.toGuestResponse(link.getGuest()))
                 .orElse(null);
         return reservationMapper.toMyDetail(reservation, reservationMapper.toPaymentSummary(latestPayment), guest, history);
+    }
+
+    private void releaseStayIfAssignmentInvalid(Reservation reservation, RoomType targetRoomType, Integer roomQuantity) {
+        stayRepository.findByReservationId(reservation.getId())
+                .filter(stay -> stay.getActualCheckIn() == null)
+                .filter(stay -> !targetRoomType.getId().equals(stay.getRoom().getRoomType().getId())
+                        || roomQuantity == null
+                        || roomQuantity != 1)
+                .ifPresent(stayRepository::delete);
+    }
+
+    private void releaseStayIfNotCheckedIn(Reservation reservation) {
+        stayRepository.findByReservationId(reservation.getId())
+                .filter(stay -> stay.getActualCheckIn() == null)
+                .ifPresent(stayRepository::delete);
     }
 
     private void saveStatusHistory(Reservation reservation, ReservationStatus from, ReservationStatus to, User actor, String reason) {

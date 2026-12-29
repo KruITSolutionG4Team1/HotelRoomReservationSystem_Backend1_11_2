@@ -4,8 +4,10 @@ import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentInten
 import com.hotel.hotel_reservation_system.dto.request.payment.CreatePaymentRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.SettlementRequest;
 import com.hotel.hotel_reservation_system.dto.request.payment.UpdatePaymentStatusRequest;
+import com.hotel.hotel_reservation_system.dto.response.payment.NLBankCheckoutResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.PaymentResponse;
 import com.hotel.hotel_reservation_system.dto.response.payment.ReservationBalanceResponse;
+import com.hotel.hotel_reservation_system.config.NLBankProperties;
 import com.hotel.hotel_reservation_system.config.PaymentProperties;
 import com.hotel.hotel_reservation_system.enums.NotificationType;
 import com.hotel.hotel_reservation_system.enums.PaymentMethod;
@@ -71,10 +73,16 @@ class PaymentServiceImplTest {
     private PaymentSimulationService simulationService;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private com.hotel.hotel_reservation_system.service.AuditService auditService;
     @Spy
     private PaymentMapper paymentMapper = new PaymentMapper();
     @Spy
     private PaymentProperties properties = new PaymentProperties();
+    @Mock
+    private NLBankClient nlBankClient;
+    @Spy
+    private NLBankProperties nlBankProperties = new NLBankProperties();
 
     @InjectMocks
     private PaymentServiceImpl paymentService;
@@ -248,6 +256,241 @@ class PaymentServiceImplTest {
     }
 
     @Test
+    void initiateNLBankPaymentFailsWhenDisabled() {
+        assertThrows(BadRequestException.class, () -> paymentService.initiateNLBankPayment(simulatedRequest()));
+        verify(nlBankClient, never()).createIntent(anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void initiateNLBankPaymentRequiresIdempotencyKey() {
+        enableNLBank();
+        Reservation reservation = reservation();
+        CreatePaymentIntentRequest request = nlRequest();
+        request.setIdempotencyKey(null);
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+
+        assertThrows(BadRequestException.class, () -> paymentService.initiateNLBankPayment(request));
+        verify(nlBankClient, never()).createIntent(anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void initiateNLBankPaymentCreatesPendingIntentWithCheckoutUrl() {
+        enableNLBank();
+        Reservation reservation = reservation();
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(access.requireUser(any(CustomUserDetails.class))).thenReturn(customer());
+        when(paymentRepository.saveAndFlush(any(Payment.class))).thenAnswer(invocation -> {
+            Payment payment = invocation.getArgument(0);
+            payment.setId(21L);
+            return payment;
+        });
+        when(nlBankClient.createIntent(eq(10000L), eq("USD"), eq(KEY), anyString(), eq(KEY)))
+                .thenReturn(nlBankIntent("INTENT-1", KEY, 10000L, "USD", "requires_payment"));
+
+        NLBankCheckoutResponse response = paymentService.initiateNLBankPayment(nlRequest());
+
+        assertEquals(21L, response.getPaymentId());
+        assertEquals("INTENT-1", response.getIntentId());
+        assertTrue(response.getCheckoutUrl().startsWith("https://nl-bank.vercel.app/checkout/"));
+        assertEquals(PaymentMethod.BANK_TRANSFER, response.getPaymentMethod());
+        assertEquals(PaymentStatus.PENDING, response.getPaymentStatus());
+        assertEquals(HUNDRED, response.getAmount());
+        assertEquals("USD", response.getCurrency());
+        verify(auditService).record(any(), eq("NL_BANK_INTENT_CREATED"), eq("Payment"), eq(21L),
+                any(), any(), anyString());
+    }
+
+    @Test
+    void initiateNLBankPaymentReplaysPendingIntentByIdempotencyKey() {
+        enableNLBank();
+        Reservation reservation = reservation();
+        Payment existing = payment(PaymentMethod.BANK_TRANSFER, PaymentStatus.PENDING, "INTENT-1");
+        existing.setId(33L);
+        existing.setReservation(reservation);
+        existing.setAmount(HUNDRED);
+        existing.setPaymentType(PaymentType.DEPOSIT);
+        existing.setIdempotencyKey(KEY);
+        existing.setNlbankCheckoutUrl("https://nl-bank.vercel.app/checkout/tok");
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(paymentRepository.findByIdempotencyKey(KEY)).thenReturn(Optional.of(existing));
+
+        NLBankCheckoutResponse response = paymentService.initiateNLBankPayment(nlRequest());
+
+        assertEquals(33L, response.getPaymentId());
+        assertEquals("INTENT-1", response.getIntentId());
+        assertEquals("https://nl-bank.vercel.app/checkout/tok", response.getCheckoutUrl());
+        verify(nlBankClient, never()).createIntent(anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(paymentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void initiateNLBankPaymentRejectsUnsupportedCurrency() {
+        enableNLBank();
+        Reservation reservation = reservation();
+        reservation.setCurrency("EUR");
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+
+        assertThrows(BadRequestException.class, () -> paymentService.initiateNLBankPayment(nlRequest()));
+        verify(nlBankClient, never()).createIntent(anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void verifyNLBankPaymentMarksPaidOnlyOnVerifiedSuccess() {
+        enableNLBank();
+        Payment pending = nlBankPendingPayment();
+        Reservation reservation = pending.getReservation();
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(paymentRepository.findById(30L)).thenReturn(Optional.of(pending));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(paymentRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(pending));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(nlBankClient.getIntent("INTENT-1"))
+                .thenReturn(nlBankIntent("INTENT-1", KEY, 10000L, "USD", "succeeded"));
+        when(access.requireUser(any(CustomUserDetails.class))).thenReturn(customer());
+        when(paymentRepository.existsByReceiptNumber(anyString())).thenReturn(false);
+        when(paymentRepository.saveAndFlush(pending)).thenReturn(pending);
+        when(ledger.refundedAmount(30L)).thenReturn(BigDecimal.ZERO.setScale(2));
+
+        PaymentResponse response = paymentService.verifyNLBankPayment(30L);
+
+        assertEquals(PaymentStatus.SUCCESSFUL, response.getPaymentStatus());
+        assertTrue(response.getReceiptNumber().startsWith("RCPT-"));
+        assertNotNull(response.getPaidAt());
+        verify(notificationService).notifyUser(
+                eq(7L), eq(NotificationType.PAYMENT), anyString(), anyString(), eq("PAYMENT"), eq(30L));
+    }
+
+    @Test
+    void verifyNLBankPaymentFailsClosedOnAmountMismatch() {
+        enableNLBank();
+        Payment pending = nlBankPendingPayment();
+        Reservation reservation = pending.getReservation();
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(paymentRepository.findById(30L)).thenReturn(Optional.of(pending));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(paymentRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(pending));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(nlBankClient.getIntent("INTENT-1"))
+                .thenReturn(nlBankIntent("INTENT-1", KEY, 9999L, "USD", "succeeded"));
+
+        assertThrows(BadRequestException.class, () -> paymentService.verifyNLBankPayment(30L));
+        verify(paymentRepository, never()).saveAndFlush(any());
+        verify(notificationService, never()).notifyUser(anyLong(), any(), anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void verifyNLBankPaymentKeepsPendingWhileStillRequiresPayment() {
+        enableNLBank();
+        Payment pending = nlBankPendingPayment();
+        Reservation reservation = pending.getReservation();
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(paymentRepository.findById(30L)).thenReturn(Optional.of(pending));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(paymentRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(pending));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(nlBankClient.getIntent("INTENT-1"))
+                .thenReturn(nlBankIntent("INTENT-1", KEY, 10000L, "USD", "requires_payment"));
+        when(ledger.refundedAmount(30L)).thenReturn(BigDecimal.ZERO.setScale(2));
+
+        PaymentResponse response = paymentService.verifyNLBankPayment(30L);
+
+        assertEquals(PaymentStatus.PENDING, response.getPaymentStatus());
+        verify(paymentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void verifyNLBankPaymentMarksFailedWhenExpired() {
+        enableNLBank();
+        Payment pending = nlBankPendingPayment();
+        Reservation reservation = pending.getReservation();
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(paymentRepository.findById(30L)).thenReturn(Optional.of(pending));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(paymentRepository.findByIdForUpdate(30L)).thenReturn(Optional.of(pending));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+        when(nlBankClient.getIntent("INTENT-1"))
+                .thenReturn(nlBankIntent("INTENT-1", KEY, 10000L, "USD", "expired"));
+        when(access.requireUser(any(CustomUserDetails.class))).thenReturn(customer());
+        when(paymentRepository.saveAndFlush(pending)).thenReturn(pending);
+        when(ledger.refundedAmount(30L)).thenReturn(BigDecimal.ZERO.setScale(2));
+
+        PaymentResponse response = paymentService.verifyNLBankPayment(30L);
+
+        assertEquals(PaymentStatus.FAILED, response.getPaymentStatus());
+        assertNotNull(response.getVerifiedBy());
+        verify(notificationService, never()).notifyUser(anyLong(), any(), anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void verifyNLBankPaymentRejectsNonNLBankPayment() {
+        enableNLBank();
+        Payment cash = payment(PaymentMethod.CASH, PaymentStatus.PENDING, null);
+        cash.setId(31L);
+        cash.setReservation(reservation());
+
+        when(access.requirePrincipal()).thenReturn(principal(staff()));
+        when(paymentRepository.findById(31L)).thenReturn(Optional.of(cash));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(cash.getReservation()));
+        when(paymentRepository.findByIdForUpdate(31L)).thenReturn(Optional.of(cash));
+
+        assertThrows(BadRequestException.class, () -> paymentService.verifyNLBankPayment(31L));
+        verify(nlBankClient, never()).getIntent(anyString());
+    }
+
+    @Test
+    void recordPaymentRejectsKHQRMethod() {
+        CreatePaymentRequest request = cashRequest(KEY);
+        request.setPaymentMethod(PaymentMethod.KHQR);
+
+        when(access.requirePrincipal()).thenReturn(principal(staff()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation()));
+        when(ledger.getBalance(any(Reservation.class))).thenReturn(balance("400.00"));
+
+        assertThrows(BadRequestException.class, () -> paymentService.recordPayment(request));
+    }
+
+    @Test
+    void initiateNLBankPaymentRequiresBankTransferOrKHQRMethod() {
+        enableNLBank();
+        Reservation reservation = reservation();
+        CreatePaymentIntentRequest request = simulatedRequest();
+        request.setPaymentMethod(PaymentMethod.CASH);
+
+        when(access.requirePrincipal()).thenReturn(principal(customer()));
+        when(reservationRepository.findByBookingReferenceForUpdate(BOOKING_REFERENCE))
+                .thenReturn(Optional.of(reservation));
+        when(ledger.getBalance(reservation)).thenReturn(balance("400.00"));
+
+        assertThrows(BadRequestException.class, () -> paymentService.initiateNLBankPayment(request));
+        verify(nlBankClient, never()).createIntent(anyLong(), anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
     void updateStatusCannotMarkPaymentSuccessful() {
         Payment payment = payment(PaymentMethod.CASH, PaymentStatus.PENDING, null);
         payment.setId(13L);
@@ -279,6 +522,37 @@ class PaymentServiceImplTest {
 
     private static void assertFalseSimulated(PaymentResponse response) {
         assertTrue(!response.isSimulated());
+    }
+
+    private static CreatePaymentIntentRequest nlRequest() {
+        CreatePaymentIntentRequest request = simulatedRequest();
+        request.setPaymentMethod(PaymentMethod.BANK_TRANSFER);
+        return request;
+    }
+
+    private void enableNLBank() {
+        nlBankProperties.setEnabled(true);
+        nlBankProperties.setMerchantId("merchant-1");
+        nlBankProperties.setApiKey("sb_test.key");
+    }
+
+    private static NLBankClient.NLBankIntent nlBankIntent(String id, String externalOrderId,
+                                                          long amountMinor, String currency, String status) {
+        return new NLBankClient.NLBankIntent(
+                id, "merchant-1", externalOrderId, amountMinor, currency, status,
+                "https://nl-bank.vercel.app/checkout/token123", "2026-12-29T05:31:55Z");
+    }
+
+    private Payment nlBankPendingPayment() {
+        Payment payment = payment(PaymentMethod.BANK_TRANSFER, PaymentStatus.PENDING, "INTENT-1");
+        payment.setId(30L);
+        payment.setReservation(reservation());
+        payment.setAmount(HUNDRED);
+        payment.setCurrency("USD");
+        payment.setPaymentType(PaymentType.DEPOSIT);
+        payment.setIdempotencyKey(KEY);
+        payment.setNlbankCheckoutUrl("https://nl-bank.vercel.app/checkout/token123");
+        return payment;
     }
 
     private static CreatePaymentRequest cashRequest(String idempotencyKey) {

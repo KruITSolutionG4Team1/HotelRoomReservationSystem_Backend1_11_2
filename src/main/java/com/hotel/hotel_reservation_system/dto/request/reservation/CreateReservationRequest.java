@@ -40,6 +40,7 @@ public class CreateReservationRequest {
     @Max(value = 5, message = "Room quantity cannot exceed 5")
     private Integer roomQuantity = 1;
 
+    @NotNull(message = "Guest details are required")
     @Valid
     private ReservationGuestRequest guest;
 
