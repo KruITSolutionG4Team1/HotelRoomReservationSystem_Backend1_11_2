@@ -1,6 +1,7 @@
 package com.hotel.hotel_reservation_system.service.impl;
 
 import com.hotel.hotel_reservation_system.config.MailgunProperties;
+import com.hotel.hotel_reservation_system.config.NLBankProperties;
 import com.hotel.hotel_reservation_system.config.PaymentProperties;
 import com.hotel.hotel_reservation_system.dto.response.system.EmailConfigStatusResponse;
 import com.hotel.hotel_reservation_system.dto.response.system.PaymentConfigStatusResponse;
@@ -33,6 +34,7 @@ public class SystemSettingServiceImpl implements SystemSettingService {
     private final SystemSettingRepository systemSettingRepository;
     private final MailgunProperties mailgunProperties;
     private final PaymentProperties paymentProperties;
+    private final NLBankProperties nlBankProperties;
     private final AuditService auditService;
     private final CurrentUserProvider currentUserProvider;
     private final UserRepository userRepository;
@@ -55,7 +57,8 @@ public class SystemSettingServiceImpl implements SystemSettingService {
                         paymentProperties.getSimulationDelayMs(),
                         paymentProperties.getReceiptPrefix(),
                         paymentProperties.getRefundReferencePrefix(),
-                        paymentProperties.getSimulationReferencePrefix())
+                        paymentProperties.getSimulationReferencePrefix(),
+                        nlBankProperties.isEnabled() && nlBankProperties.isConfigured())
         );
     }
 

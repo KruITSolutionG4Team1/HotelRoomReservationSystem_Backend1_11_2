@@ -56,6 +56,20 @@ public class PaymentMapper {
         return payment;
     }
 
+    public Payment toNLBankEntity(CreatePaymentIntentRequest request, Reservation reservation, User payer,
+                                  PaymentMethod method) {
+        Payment payment = new Payment();
+        payment.setReservation(reservation);
+        payment.setAmount(request.getAmount().setScale(2, java.math.RoundingMode.HALF_UP));
+        payment.setCurrency(reservation.getCurrency());
+        payment.setPaymentMethod(method);
+        payment.setPaymentType(request.getPaymentType());
+        payment.setPaymentStatus(PaymentStatus.PENDING);
+        payment.setIdempotencyKey(trimToNull(request.getIdempotencyKey()));
+        payment.setRecordedBy(payer);
+        return payment;
+    }
+
     public PaymentResponse toResponse(Payment payment, BigDecimal refundedAmount) {
         return PaymentResponse.builder()
                 .id(payment.getId())
