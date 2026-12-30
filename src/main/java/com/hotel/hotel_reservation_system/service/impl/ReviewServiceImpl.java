@@ -49,9 +49,7 @@ public class ReviewServiceImpl implements ReviewService {
     @Transactional
     public ReviewResponse createMyReview(CreateReviewRequest request) {
         User customer = getCurrentUser();
-        Reservation reservation = reservationRepository.findById(request.getReservationId())
-                .filter(r -> r.getCustomer().getId().equals(customer.getId()))
-                .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+        Reservation reservation = resolveReservation(request, customer);
 
         if (!REVIEW_ELIGIBLE_STATUSES.contains(reservation.getStatus())) {
             throw new ConflictException("Review is only allowed for completed stays");
@@ -153,6 +151,20 @@ public class ReviewServiceImpl implements ReviewService {
                 saved.getId()
         );
         return reviewMapper.toResponse(saved);
+    }
+
+    private Reservation resolveReservation(CreateReviewRequest request, User customer) {
+        String bookingReference = request.getBookingReference() == null ? "" : request.getBookingReference().trim();
+        if (!bookingReference.isEmpty()) {
+            return reservationRepository.findByBookingReferenceAndCustomerId(bookingReference, customer.getId())
+                    .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+        }
+        if (request.getReservationId() != null) {
+            return reservationRepository.findById(request.getReservationId())
+                    .filter(r -> r.getCustomer().getId().equals(customer.getId()))
+                    .orElseThrow(() -> new ResourceNotFoundException("Reservation not found"));
+        }
+        throw new BadRequestException("bookingReference is required");
     }
 
     private Long currentUserId() {

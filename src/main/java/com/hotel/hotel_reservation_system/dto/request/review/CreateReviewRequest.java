@@ -13,7 +13,13 @@ import lombok.Setter;
 @NoArgsConstructor
 public class CreateReviewRequest {
 
-    @NotNull(message = "Reservation ID is required")
+    /**
+     * Preferred identifier: the customer-facing booking reference (e.g. {@code RS-20261229-ABC123}).
+     * Falls back to {@link #reservationId} when absent (legacy clients).
+     */
+    private String bookingReference;
+
+    /** Internal reservation PK — legacy clients only; prefer {@link #bookingReference}. */
     private Long reservationId;
 
     @NotNull(message = "Rating is required")
