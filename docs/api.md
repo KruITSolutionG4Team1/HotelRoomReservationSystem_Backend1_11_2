@@ -1117,7 +1117,7 @@ Initiate an NL Bank sandbox payment (hosted checkout URL)
 | paymentMethod | enum | no | NL Bank flows only: BANK_TRANSFER or KHQR. Ignored by the simulated flow.; one of: `CASH`, `BANK_TRANSFER`, `SIMULATED_ONLINE`, `KHQR` |
 | idempotencyKey | string | yes | Client-generated UUID used to prevent duplicate payment intents. |
 
-**Response `200`**: `data` is [`NLBankCheckoutResponse`](#nlbankcheckoutresponse)
+**Response `201`**: `data` is [`NLBankCheckoutResponse`](#nlbankcheckoutresponse)
 
 
 #### `POST /api/v1/payments/nlbank/{paymentId}/verify` — **Any authenticated user**
