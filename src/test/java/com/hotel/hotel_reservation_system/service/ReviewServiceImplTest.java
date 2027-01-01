@@ -116,6 +116,53 @@ class ReviewServiceImplTest {
     }
 
     @Test
+    void createMyReviewAcceptsBookingReference() {
+        ReviewResponse expected = ReviewResponse.builder().id(1L).rating(5).build();
+
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(customer()));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(customer()));
+        when(reservationRepository.findByBookingReferenceAndCustomerId("RS-20261229-ABC123", 7L))
+                .thenReturn(Optional.of(reservation(ReservationStatus.COMPLETED)));
+        when(reviewRepository.existsByReservationId(100L)).thenReturn(false);
+        when(reviewRepository.save(any(Review.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(reviewMapper.toResponse(any(Review.class))).thenReturn(expected);
+
+        CreateReviewRequest request = new CreateReviewRequest();
+        request.setBookingReference("RS-20261229-ABC123");
+        request.setRating(5);
+        request.setComment("Great stay");
+
+        assertSame(expected, reviewService.createMyReview(request));
+        verify(reviewRepository).save(any(Review.class));
+    }
+
+    @Test
+    void createMyReviewRejectsUnknownBookingReference() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(customer()));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(customer()));
+        when(reservationRepository.findByBookingReferenceAndCustomerId("RS-NOPE", 7L))
+                .thenReturn(Optional.empty());
+
+        CreateReviewRequest request = new CreateReviewRequest();
+        request.setBookingReference("RS-NOPE");
+        request.setRating(5);
+
+        assertThrows(ResourceNotFoundException.class, () -> reviewService.createMyReview(request));
+    }
+
+    @Test
+    void createMyReviewRejectsMissingReservationIdentifier() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(customer()));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(customer()));
+
+        CreateReviewRequest request = new CreateReviewRequest();
+        request.setRating(5);
+
+        assertThrows(com.hotel.hotel_reservation_system.exception.BadRequestException.class,
+                () -> reviewService.createMyReview(request));
+    }
+
+    @Test
     void getPublicReviewsUsesPublishedStatus() {
         Review review = new Review();
         PublicReviewResponse response = PublicReviewResponse.builder().id(1L).rating(5).build();
