@@ -180,7 +180,7 @@ Security notes:
 | Staff Review Moderation | 3 | [Staff Review Moderation](#staff-review-moderation) |
 | Customer Profile | 4 | [Customer Profile](#customer-profile) |
 | Customer Account | 1 | [Customer Account](#customer-account) |
-| Notifications | 4 | [Notifications](#notifications) |
+| Notifications | 8 | [Notifications](#notifications) |
 | Admin Dashboard | 4 | [Admin Dashboard](#admin-dashboard) |
 | Reports | 7 | [Reports](#reports) |
 | Audit Logs | 2 | [Audit Logs](#audit-logs) |
@@ -1660,7 +1660,8 @@ Submit a review for a completed stay
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| reservationId | int | yes |  |
+| bookingReference | string | no |  |
+| reservationId | int | no |  |
 | rating | int | yes |  |
 | comment | string | no |  |
 
@@ -1797,7 +1798,7 @@ Deactivate current customer account
 
 ## Notifications
 
-4 endpoint(s).
+8 endpoint(s).
 
 #### `GET /api/v1/notifications` — **Any authenticated user**
 
@@ -1818,6 +1819,40 @@ List my notifications
 Mark all notifications as read
 
 **Response `200`**: `data` is null
+
+
+#### `GET /api/v1/notifications/stream` — **Any authenticated user**
+
+Realtime notification stream (SSE) — Server-Sent Events stream. Connect with an authenticated GET; events: `connected` (on open), `notification` (JSON NotificationResponse payload). Send the JWT via the Authorization header (use fetch + ReadableStream, not EventSource).
+
+**Response `200`**: `data` is [`SseEmitter`](#sseemitter)
+
+
+#### `DELETE /api/v1/notifications/telegram` — **Any authenticated user**
+
+Unlink my Telegram chat
+
+**Response `200`**: `data` is [`TelegramStatusResponse`](#telegramstatusresponse)
+
+
+#### `GET /api/v1/notifications/telegram` — **Any authenticated user**
+
+Get my Telegram notification settings
+
+**Response `200`**: `data` is [`TelegramStatusResponse`](#telegramstatusresponse)
+
+
+#### `POST /api/v1/notifications/telegram` — **Any authenticated user**
+
+Link my Telegram chat for notifications — chatId is the numeric id of the user's chat with the bot (e.g. from @userinfobot).
+
+**Request body — `ConnectTelegramRequest`**
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| chatId | int | yes |  |
+
+**Response `200`**: `data` is [`TelegramStatusResponse`](#telegramstatusresponse)
 
 
 #### `GET /api/v1/notifications/unread-count` — **Any authenticated user**
@@ -2340,6 +2375,12 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | --- | --- | --- | --- |
 | resolutionNotes | string | yes |  |
 
+### `ConnectTelegramRequest`
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| chatId | int | yes |  |
+
 ### `CreateCleaningTaskRequest`
 
 | Field | Type | Required | Notes |
@@ -2415,7 +2456,8 @@ Field tables for every object referenced by the endpoints above (the envelope it
 
 | Field | Type | Required | Notes |
 | --- | --- | --- | --- |
-| reservationId | int | yes |  |
+| bookingReference | string | no |  |
+| reservationId | int | no |  |
 | rating | int | yes |  |
 | comment | string | no |  |
 
@@ -3323,6 +3365,12 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | --- | --- | --- | --- |
 | simulationReference | string | yes |  |
 
+### `SseEmitter`
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| timeout | int | no |  |
+
 ### `StaffSummaryResponse`
 
 | Field | Type | Required | Notes |
@@ -3351,6 +3399,15 @@ Field tables for every object referenced by the endpoints above (the envelope it
 | settings | array[SystemSettingResponse] | no |  |
 | email | [EmailConfigStatusResponse](#emailconfigstatusresponse) | no |  |
 | payment | [PaymentConfigStatusResponse](#paymentconfigstatusresponse) | no |  |
+
+### `TelegramStatusResponse`
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| connected | boolean | no |  |
+| chatId | int | no |  |
+| notificationsEnabled | boolean | no |  |
+| connectedAt | date-time | no |  |
 
 ### `UnreadNotificationCountResponse`
 

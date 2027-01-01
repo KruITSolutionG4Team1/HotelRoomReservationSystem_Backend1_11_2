@@ -29,6 +29,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +49,10 @@ class NotificationServiceImplTest {
     private CurrentUserProvider currentUserProvider;
     @Mock
     private NotificationMapper notificationMapper;
+    @Mock
+    private SseEmitterRegistry sseEmitterRegistry;
+    @Mock
+    private TelegramDeliveryService telegramDeliveryService;
 
     @InjectMocks
     private NotificationServiceImpl notificationService;
@@ -111,6 +116,69 @@ class NotificationServiceImplTest {
         assertEquals("RESERVATION", created.getRelatedEntityType());
         assertEquals(100L, created.getRelatedEntityId());
         assertFalse(created.isRead());
+    }
+
+    @Test
+    void notifyUserPushesSseAndEnqueuesTelegram() {
+        Notification saved = notification(11L, false);
+        NotificationResponse response = NotificationResponse.builder().id(11L).title("Booking confirmed").build();
+        when(userRepository.findById(7L)).thenReturn(Optional.of(customer()));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(invocation -> {
+            Notification created = invocation.getArgument(0);
+            saved.setUser(created.getUser());
+            return saved;
+        });
+        when(notificationMapper.toResponse(saved)).thenReturn(response);
+
+        notificationService.notifyUser(7L, NotificationType.RESERVATION, "Booking confirmed",
+                "Reservation RS-TEST is confirmed", "RESERVATION", 100L);
+
+        verify(sseEmitterRegistry).send(7L, "notification", response);
+        verify(telegramDeliveryService).enqueue(saved);
+    }
+
+    @Test
+    void openStreamRegistersEmitterForCurrentUser() {
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(customer()));
+        org.springframework.web.servlet.mvc.method.annotation.SseEmitter emitter =
+                new org.springframework.web.servlet.mvc.method.annotation.SseEmitter();
+        when(sseEmitterRegistry.register(7L)).thenReturn(emitter);
+
+        assertSame(emitter, notificationService.openStream());
+        verify(sseEmitterRegistry).register(7L);
+    }
+
+    @Test
+    void connectTelegramLinksChatToCurrentUser() {
+        User user = customer();
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(user));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.saveAndFlush(user)).thenReturn(user);
+
+        var request = new com.hotel.hotel_reservation_system.dto.request.notification.ConnectTelegramRequest();
+        request.setChatId(42L);
+        var status = notificationService.connectTelegram(request);
+
+        assertTrue(status.isConnected());
+        assertEquals(42L, status.getChatId());
+        assertTrue(status.isNotificationsEnabled());
+        verify(userRepository).saveAndFlush(user);
+    }
+
+    @Test
+    void disconnectTelegramClearsChat() {
+        User user = customer();
+        user.setTelegramChatId(42L);
+        user.setTelegramNotificationsEnabled(true);
+        when(currentUserProvider.requirePrincipal()).thenReturn(new CustomUserDetails(user));
+        when(userRepository.findById(7L)).thenReturn(Optional.of(user));
+        when(userRepository.save(user)).thenReturn(user);
+
+        var status = notificationService.disconnectTelegram();
+
+        assertFalse(status.isConnected());
+        assertNull(status.getChatId());
+        assertFalse(status.isNotificationsEnabled());
     }
 
     private Notification notification(Long id, boolean read) {
