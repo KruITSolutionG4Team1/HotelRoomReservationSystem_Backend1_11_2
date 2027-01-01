@@ -70,7 +70,9 @@ public class TelegramDeliveryService {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        attemptSend(saved.getId());
+                        // Run on a separate thread: repository writes inside afterCommit would
+                        // join the already-committed transaction and never reach the database.
+                        java.util.concurrent.CompletableFuture.runAsync(() -> attemptSend(saved.getId()));
                     }
                 });
             } else {
